@@ -25,7 +25,6 @@ from catalogue.models import Course, Intake, University
 from central_login.directory import offices_for
 from clock_in.models import (
     Holiday,
-    WorkFromHome,
     WorkingDayChange,
     WorkSession,
     WorkSessionChange,
@@ -43,7 +42,6 @@ from inbox.models import InboxMessage
 from modules.services import switch_modules
 from modules.types import Module
 from notifications.models import Notification
-from office_networks.models import OfficeNetwork
 from payments.models import Payment
 from platform_admin.models import PlatformAdmin
 from staff.models import Role, Staff, StaffStatus
@@ -5016,107 +5014,6 @@ class TestExportIsolation:
             assert not ExportRecord.objects.exists()
 
 
-class TestOfficeNetworkIsolation:
-    """Issue 55: each office's Office Networks and Clock-in switch are its own."""
-
-    URL = "/api/office-networks/"
-
-    def _offices(
-        self, make_consultancy: ConsultancyFactory
-    ) -> tuple[ConsultancyContext, ConsultancyContext]:
-        abc = make_consultancy("ABC Education", "abcedu")
-        xyz = make_consultancy("XYZ Overseas", "xyzoverseas")
-        for office in (abc, xyz):
-            switch_modules(office.consultancy, {Module.CLOCK_IN})
-            office.log_in_as(Role.ADMIN)
-        return abc, xyz
-
-    def test_each_office_sees_only_its_own_networks(
-        self, make_consultancy: ConsultancyFactory
-    ) -> None:
-        abc, xyz = self._offices(make_consultancy)
-        abc.client.post(self.URL, {"label": "ABC wifi", "network": "110.44.115.82"}, format="json")
-
-        assert xyz.client.get(self.URL).json() == {
-            "networks": [],
-            "limits": {"max_networks": 20, "ipv4_widest_prefix": 24, "ipv6_widest_prefix": 48},
-        }
-        assert [n["label"] for n in abc.client.get(self.URL).json()["networks"]] == ["ABC wifi"]
-
-    def test_the_same_network_can_be_in_two_offices_and_only_covers_its_own(
-        self, make_consultancy: ConsultancyFactory
-    ) -> None:
-        abc, xyz = self._offices(make_consultancy)
-        body = {"label": "Shared building", "network": "110.44.115.0/24"}
-        assert abc.client.post(self.URL, body, format="json").status_code == 201
-        xyz.client.defaults["HTTP_X_CLIENT_IP"] = "110.44.115.82"
-
-        assert xyz.client.get(f"{self.URL}current/").json()["covered"] is False
-        assert xyz.client.post(self.URL, body, format="json").status_code == 201
-
-    def test_an_ipv6_group_saved_in_one_office_never_covers_another_offices_staff(
-        self, make_consultancy: ConsultancyFactory
-    ) -> None:
-        abc, xyz = self._offices(make_consultancy)
-        abc.client.defaults["HTTP_X_CLIENT_IP"] = "2400:1a00:b030:9::1"
-        suggested = abc.client.get(f"{self.URL}current/").json()["suggested_network"]
-        abc.client.post(self.URL, {"label": "ABC wifi", "network": suggested}, format="json")
-        with tenant_context(xyz.consultancy):
-            OfficeNetwork.objects.create(label="XYZ wifi", network="110.44.115.0/24")
-        xyz.client.defaults["HTTP_X_CLIENT_IP"] = "2400:1a00:b030:9::2"
-
-        current = xyz.client.get(f"{self.URL}current/").json()
-        xyz.log_in_as(Role.COUNSELLOR)
-        clocked = xyz.client.post("/api/clock/in/", format="json")
-
-        assert current["covered"] is False
-        assert current["suggested_network"] == suggested
-        assert clocked.status_code == status.HTTP_403_FORBIDDEN
-
-    def test_another_office_cant_remove_one_by_id(
-        self, make_consultancy: ConsultancyFactory
-    ) -> None:
-        abc, xyz = self._offices(make_consultancy)
-        added = abc.client.post(
-            self.URL, {"label": "ABC wifi", "network": "110.44.115.82"}, format="json"
-        ).json()
-
-        response = xyz.client.delete(f"{self.URL}{added['id']}/")
-
-        assert response.status_code == status.HTTP_404_NOT_FOUND
-        assert len(abc.client.get(self.URL).json()["networks"]) == 1
-
-    def test_clock_in_on_for_one_office_is_off_for_another(
-        self, make_consultancy: ConsultancyFactory
-    ) -> None:
-        abc = make_consultancy("ABC Education", "abcedu")
-        xyz = make_consultancy("XYZ Overseas", "xyzoverseas")
-        switch_modules(abc.consultancy, {Module.CLOCK_IN})
-        abc.log_in_as(Role.ADMIN)
-        xyz.log_in_as(Role.ADMIN)
-
-        assert abc.client.get(self.URL).status_code == status.HTTP_200_OK
-        assert xyz.client.get(self.URL).status_code == status.HTTP_404_NOT_FOUND
-
-    def test_a_token_from_one_consultancy_is_refused_on_another(
-        self, make_consultancy: ConsultancyFactory
-    ) -> None:
-        abc, xyz = self._offices(make_consultancy)
-        intruder = api_client(xyz.host)
-        abc_admin = abc.add_staff(Role.ADMIN, email="second-admin@abc.test")
-        use_access_token(intruder, abc.tokens_for(abc_admin).access)
-
-        posted = intruder.post(
-            self.URL, {"label": "Intruder", "network": "27.34.20.9"}, format="json"
-        )
-        listed = intruder.get(self.URL)
-        current = intruder.get(f"{self.URL}current/")
-
-        assert posted.status_code == listed.status_code == current.status_code == 401
-        with tenant_context(xyz.consultancy):
-            assert not OfficeNetwork.objects.exists()
-
-
 class TestClockInIsolation:
     """Issue 56: each office's Work Sessions, corrections and Working Day are its own."""
 
@@ -5127,9 +5024,6 @@ class TestClockInIsolation:
         xyz = make_consultancy("XYZ Overseas", "xyzoverseas")
         for office in (abc, xyz):
             switch_modules(office.consultancy, {Module.CLOCK_IN})
-            with tenant_context(office.consultancy):
-                OfficeNetwork.objects.create(label="Wifi", network="110.44.115.0/24")
-            office.client.defaults["HTTP_X_CLIENT_IP"] = "110.44.115.82"
         return abc, xyz
 
     def _forgotten(self, office: ConsultancyContext) -> tuple[Staff, WorkSession]:
@@ -5217,7 +5111,7 @@ class TestClockInIsolation:
         self, make_consultancy: ConsultancyFactory
     ) -> None:
         abc, xyz = self._offices(make_consultancy)
-        intruder = api_client(xyz.host, HTTP_X_CLIENT_IP="110.44.115.82")
+        intruder = api_client(xyz.host)
         abc_admin = abc.add_staff(Role.ADMIN, email="second-admin@abc.test")
         use_access_token(intruder, abc.tokens_for(abc_admin).access)
 
@@ -5379,116 +5273,6 @@ class TestHolidayIsolation:
 
         assert listed.status_code == status.HTTP_200_OK
         assert listed.json() == {"holidays": []}
-
-
-class TestWorkFromHomeIsolation:
-    """Issue 87: one office's Work From Home dates never reach or let anyone clock in another."""
-
-    def _offices(
-        self, make_consultancy: ConsultancyFactory
-    ) -> tuple[ConsultancyContext, ConsultancyContext]:
-        abc = make_consultancy("ABC Education", "abcedu")
-        xyz = make_consultancy("XYZ Overseas", "xyzoverseas")
-        for office in (abc, xyz):
-            switch_modules(office.consultancy, {Module.CLOCK_IN})
-            with tenant_context(office.consultancy):
-                OfficeNetwork.objects.create(label="Wifi", network="110.44.115.0/24")
-            office.client.defaults["HTTP_X_CLIENT_IP"] = "27.34.20.9"
-        return abc, xyz
-
-    def _dates(self, office: ConsultancyContext, state: str) -> tuple[Staff, WorkFromHome]:
-        person = office.add_staff(Role.COUNSELLOR, email=f"sita@{office.host}")
-        with tenant_context(office.consultancy):
-            dates = WorkFromHome.objects.create(
-                staff=person,
-                starts_on=timezone.localdate(),
-                ends_on=None,
-                reason="ABC private reason",
-                status=state,
-                asked_by_staff=person,
-                asked_by_name=person.name,
-            )
-        return person, dates
-
-    def test_another_office_cant_see_answer_end_or_cancel_them(
-        self, make_consultancy: ConsultancyFactory
-    ) -> None:
-        abc, xyz = self._offices(make_consultancy)
-        abc_person, waiting = self._dates(abc, "waiting")
-        xyz.log_in_as(Role.ADMIN)
-
-        seen = xyz.client.get(f"/api/clock/staff/{abc_person.public_id}/work-from-home/")
-        answers = [
-            xyz.client.post(
-                f"/api/clock/work-from-home/{waiting.public_id}/{action}/", format="json"
-            )
-            for action in ("approve", "decline", "end", "cancel")
-        ]
-        mine = xyz.client.get("/api/clock/work-from-home/").json()
-        waiting_home = xyz.client.get("/api/home/waiting/").json()
-
-        assert seen.status_code == status.HTTP_404_NOT_FOUND
-        assert [a.status_code for a in answers] == [404, 404, 404, 404]
-        assert "ABC private reason" not in str(mine)
-        assert waiting_home["work_from_home_requests"] == {"count": 0, "first_staff_id": None}
-        with tenant_context(abc.consultancy):
-            assert WorkFromHome.objects.get().status == "waiting"
-
-    def test_dates_in_one_office_never_let_anyone_clock_in_another(
-        self, make_consultancy: ConsultancyFactory
-    ) -> None:
-        abc, xyz = self._offices(make_consultancy)
-        self._dates(abc, "approved")
-        # The same email and id in XYZ, with no dates there.
-        xyz_person = xyz.add_staff(Role.COUNSELLOR, email=f"sita@{xyz.host}")
-        use_access_token(xyz.client, xyz.tokens_for(xyz_person).access)
-
-        response = xyz.client.post("/api/clock/in/", format="json")
-
-        assert response.status_code == status.HTTP_403_FORBIDDEN
-        with tenant_context(xyz.consultancy):
-            assert not WorkSession.objects.exists()
-
-    def test_asking_in_one_office_tells_only_its_own_admins(
-        self, make_consultancy: ConsultancyFactory
-    ) -> None:
-        abc, xyz = self._offices(make_consultancy)
-        xyz.add_staff(Role.ADMIN)
-        abc.add_staff(Role.ADMIN)
-        abc.log_in_as(Role.COUNSELLOR)
-        today = timezone.localdate().isoformat()
-
-        asked = abc.client.post(
-            "/api/clock/work-from-home/",
-            {"starts_on": today, "reason": "Plumber"},
-            format="json",
-        )
-
-        assert asked.status_code == status.HTTP_201_CREATED
-        with tenant_context(xyz.consultancy):
-            assert not WorkFromHome.objects.exists()
-            assert not Notification.objects.exists()
-        with tenant_context(abc.consultancy):
-            assert Notification.objects.count() == 1
-
-    def test_a_token_from_one_consultancy_is_refused_on_another(
-        self, make_consultancy: ConsultancyFactory
-    ) -> None:
-        abc, xyz = self._offices(make_consultancy)
-        abc_admin = abc.add_staff(Role.ADMIN, email="second-admin@abc.test")
-        intruder = api_client(xyz.host)
-        use_access_token(intruder, abc.tokens_for(abc_admin).access)
-
-        listed = intruder.get("/api/clock/work-from-home/")
-        set_ = intruder.post(
-            "/api/clock/staff/1/work-from-home/",
-            {"starts_on": timezone.localdate().isoformat(), "reason": "x"},
-            format="json",
-        )
-
-        assert listed.status_code == set_.status_code == status.HTTP_401_UNAUTHORIZED
-        with tenant_context(xyz.consultancy):
-            assert not WorkFromHome.objects.exists()
 
 
 class TestTransferRequestIsolation:
@@ -6603,11 +6387,7 @@ class TestOfficeRecordIdIsolation:
             ),
             client.delete(f"/api/clock/holidays/{theirs.holiday.public_id}/"),
             client.delete(f"/api/accounts/expenses/{theirs.expense.public_id}/"),
-            client.delete(f"/api/office-networks/{theirs.network.public_id}/"),
             client.patch(f"/api/tasks/{theirs.task.public_id}/", {"done": True}, format="json"),
-            client.post(
-                f"/api/clock/work-from-home/{theirs.dates.public_id}/approve/", {}, format="json"
-            ),
             client.patch(
                 f"/api/fee-types/{theirs.fee_type.public_id}/", {"hidden": True}, format="json"
             ),
@@ -6625,7 +6405,6 @@ class TestOfficeRecordIdIsolation:
         with tenant_context(abc.consultancy):
             assert Holiday.objects.filter(pk=theirs.holiday.pk).exists()
             assert Expense.objects.filter(pk=theirs.expense.pk).exists()
-            assert OfficeNetwork.objects.filter(pk=theirs.network.pk).exists()
             assert Staff.objects.get(pk=theirs.counsellor.pk).role == Role.COUNSELLOR
             assert not Task.objects.get(pk=theirs.task.pk).is_done
             assert FeeType.objects.get(pk=theirs.fee_type.pk).hidden is False

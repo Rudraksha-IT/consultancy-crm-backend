@@ -1,6 +1,8 @@
 ---
-status: accepted
+status: superseded by 0028
 ---
+
+> **Superseded on 2026-11-30 by [ADR 0028](0028-clock-in-from-any-network.md):** clock-in works from any network; no client address is passed or read, and Office Networks and Work From Home are gone.
 
 # The client's address comes from Cloudflare, through the Next.js server, and is checked only against Office Networks
 

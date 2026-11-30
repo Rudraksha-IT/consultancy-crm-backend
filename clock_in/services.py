@@ -1,10 +1,8 @@
 """Clocking in and out, months and the team view, the Working Day, and corrections (issue 56).
 
 Call inside the Consultancy's schema. Who may do it is the views' job, through `access.policy`.
-Every time comes from the server clock (`timezone.now`), never from the browser. The client
-address only decides whether clocking is allowed; it is never stored or logged (ADR 0004).
-Admins, and Staff on Approved Work From Home dates, clock from any network (issue 87): that is
-decided by the Role and the dates, never by the address.
+Every time comes from the server clock (`timezone.now`), never from the browser. Clocking works
+from any network (ADR 0028): no address is read, stored or logged.
 """
 
 from __future__ import annotations
@@ -14,14 +12,12 @@ import logging
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
-from enum import StrEnum
 from uuid import UUID
 
 from django.db import IntegrityError, transaction
 from django.db.models import Q, QuerySet
 from django.utils import timezone
 
-from access.policy import clocks_from_any_network
 from clock_in.days import (
     MonthSummary,
     SessionTimes,
@@ -49,18 +45,9 @@ from clock_in.models import (
     WorkSession,
     WorkSessionChange,
 )
-from clock_in.work_from_home import approved_on
-from office_networks.services import is_on_an_office_network, office_networks
 from staff.actors import actor_name, is_platform_visitor, stored_staff
 from staff.models import Staff, StaffStatus
-from tenancy.client_address import ClientAddress
 
-NO_NETWORK_MESSAGE = "Ask your Admin to add the office network."
-# The office's address may have changed: say what to do (first live fixes, spec 27).
-OFF_NETWORK_MESSAGE = (
-    "This network isn't saved as an office network. At the office? The office's internet "
-    "address may have changed. Ask an Admin to open the CRM here; it takes one tap."
-)
 ALREADY_IN_MESSAGE = "You're already clocked in."
 NOT_IN_MESSAGE = "You're not clocked in today."
 NOON = 12
@@ -70,32 +57,11 @@ WORKING_DAY_CHANGES_SHOWN = 10
 logger = logging.getLogger(__name__)
 
 
-class NotOnOfficeNetworkError(Exception):
-    """Clocking was refused because the call didn't come from an Office Network."""
-
-
-class Anywhere(StrEnum):
-    """Why someone may clock from any network: their Role, or their Work From Home dates."""
-
-    ADMIN = "admin"
-    WORK_FROM_HOME = "work_from_home"
-
-
-class OfficeNetworkState(StrEnum):
-    """Where the caller is, for clocking: on an Office Network, off it, or none is set up."""
-
-    ON = "on"
-    OFF = "off"
-    NONE = "none"
-
-
 @dataclass(frozen=True)
 class ClockState:
     """What the clock in the Home heading shows for one Staff member."""
 
     now: datetime
-    office_network: OfficeNetworkState
-    anywhere: Anywhere | None
     open_session: WorkSession | None
     forgotten_day: date | None
     today_minutes: int
@@ -140,7 +106,6 @@ def times_of(session: WorkSession) -> SessionTimes:
         corrected=session.corrected,
         added_by_correction=session.added_by_correction,
         clock_out_by_correction=session.clock_out_by_correction,
-        work_from_home=session.work_from_home,
     )
 
 
@@ -297,33 +262,12 @@ def remove_holidays(public_ids: list[UUID]) -> None:
 # --- Clocking in and out -----------------------------------------------------------------------
 
 
-def office_network_state(address: ClientAddress | None) -> OfficeNetworkState:
-    """Whether `address` (from `tenancy.client_address`) may clock, without saying it."""
-    if not office_networks().exists():
-        return OfficeNetworkState.NONE
-    if is_on_an_office_network(address):
-        return OfficeNetworkState.ON
-    return OfficeNetworkState.OFF
-
-
-def anywhere_today(staff: Staff) -> Anywhere | None:
-    """Whether `staff` may clock from any network today, and why; None when they may not."""
-    if clocks_from_any_network(staff):
-        return Anywhere.ADMIN
-    if approved_on(staff.pk, timezone.localdate()):
-        return Anywhere.WORK_FROM_HOME
-    return None
-
-
-def clock_in(staff: Staff, address: ClientAddress | None) -> date | None:
+def clock_in(staff: Staff) -> date | None:
     """Open a Work Session for `staff` now; return the day of one marked "not clocked out".
 
     Raises:
-        NotOnOfficeNetworkError: Not on an Office Network, or none is set up.
         ClockRefusedError: Already clocked in today.
     """
-    anywhere = anywhere_today(staff)
-    _check_network(address, "in", anywhere)
     with transaction.atomic():
         _lock(staff.pk)
         now = timezone.now()
@@ -337,25 +281,19 @@ def clock_in(staff: Staff, address: ClientAddress | None) -> date | None:
             marked = local_day(open_one.clocked_in_at)
         try:
             with transaction.atomic():
-                session = WorkSession.objects.create(
-                    staff=staff,
-                    clocked_in_at=now,
-                    work_from_home=anywhere is Anywhere.WORK_FROM_HOME,
-                )
+                session = WorkSession.objects.create(staff=staff, clocked_in_at=now)
         except IntegrityError as error:
             raise ClockRefusedError(ALREADY_IN_MESSAGE) from error
     logger.info("Clocked in: work_session_id=%s", session.pk)
     return marked
 
 
-def clock_out(staff: Staff, address: ClientAddress | None) -> int:
+def clock_out(staff: Staff) -> int:
     """Close today's open Work Session now; return how many minutes it lasted.
 
     Raises:
-        NotOnOfficeNetworkError: Not on an Office Network, or none is set up.
         ClockRefusedError: Not clocked in today.
     """
-    _check_network(address, "out", anywhere_today(staff))
     with transaction.atomic():
         _lock(staff.pk)
         now = timezone.now()
@@ -368,7 +306,7 @@ def clock_out(staff: Staff, address: ClientAddress | None) -> int:
     return session_minutes(times_of(session), now)
 
 
-def clock_state(staff: Staff, address: ClientAddress | None) -> ClockState:
+def clock_state(staff: Staff) -> ClockState:
     """What the Home clock shows: open or not, a forgotten clock-out, today's time so far."""
     now = timezone.now()
     today = local_day(now)
@@ -379,8 +317,6 @@ def clock_state(staff: Staff, address: ClientAddress | None) -> ClockState:
     outs = [s.clocked_out_at for s in todays if s.clocked_out_at is not None]
     return ClockState(
         now=now,
-        office_network=office_network_state(address),
-        anywhere=anywhere_today(staff),
         open_session=open_one if is_today else None,
         forgotten_day=None if open_one is None or is_today else local_day(open_one.clocked_in_at),
         today_minutes=sum(session_minutes(s, now) for s in todays),
@@ -553,22 +489,6 @@ def add_missed_time(staff_id: int, missed: MissedTime, by: Staff) -> WorkSession
 
 
 # --- Helpers -----------------------------------------------------------------------------------
-
-
-def _check_network(
-    address: ClientAddress | None, direction: str, anywhere: Anywhere | None
-) -> None:
-    if anywhere is not None:
-        logger.info("clock-%s from any network: %s", direction, anywhere.value)
-        return
-    state = office_network_state(address)
-    if state is OfficeNetworkState.NONE:
-        logger.info("clock-%s refused: no office network set up", direction)
-        raise NotOnOfficeNetworkError(NO_NETWORK_MESSAGE)
-    if state is OfficeNetworkState.OFF:
-        # Only that it didn't match: the address itself is never logged (ADR 0004).
-        logger.warning("clock-%s refused: not on an office network", direction)
-        raise NotOnOfficeNetworkError(OFF_NETWORK_MESSAGE)
 
 
 def _lock(staff_id: int) -> Staff:

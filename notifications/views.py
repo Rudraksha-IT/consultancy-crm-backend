@@ -11,8 +11,6 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from modules.services import is_module_on
-from modules.types import Module
 from notifications.answers import notification_answer, page_answer
 from notifications.models import Notification
 from notifications.serializers import ReadAllSerializer, ReadSerializer
@@ -24,7 +22,6 @@ from notifications.services import (
 )
 from staff.context import get_request_staff
 from tasks.serializers import PageSerializer
-from tenancy.context import get_request_consultancy
 
 
 class NotificationListView(APIView):
@@ -38,12 +35,7 @@ class NotificationListView(APIView):
         query = PageSerializer(data=request.query_params)
         query.is_valid(raise_exception=True)
         try:
-            found = notifications_for(
-                staff,
-                query.page_number(),
-                timezone.localdate(),
-                clock_in_on=is_module_on(get_request_consultancy(request), Module.CLOCK_IN),
-            )
+            found = notifications_for(staff, query.page_number(), timezone.localdate())
         except EmptyPage as error:
             raise NotFound from error
         return Response(page_answer(found, NOTIFICATIONS_PER_PAGE, staff))

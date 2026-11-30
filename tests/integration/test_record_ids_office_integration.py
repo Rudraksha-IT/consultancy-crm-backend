@@ -20,7 +20,7 @@ from rest_framework import status
 
 from batches.models import Attendance, Batch, BatchMembership, Mark
 from catalogue.models import Course, CourseLevel, Intake, University
-from clock_in.models import Holiday, WorkFromHome, WorkFromHomeStatus, WorkSession
+from clock_in.models import Holiday, WorkSession
 from commission.models import Commission
 from course_files.models import CourseFile
 from document_examples.models import DocumentExample
@@ -29,7 +29,6 @@ from expenses.models import Expense
 from fee_types.models import FeeType
 from modules.services import switch_modules
 from modules.types import SWITCHABLE_MODULES
-from office_networks.models import OfficeNetwork
 from staff.models import Role, Staff
 from students.models import Stage, Student
 from tasks.models import Task
@@ -71,8 +70,6 @@ class Office:
     task: Task
     batch: Batch
     holiday: Holiday
-    network: OfficeNetwork
-    dates: WorkFromHome
     session: WorkSession
 
 
@@ -124,16 +121,6 @@ def office_with_every_record(office: ConsultancyContext) -> Office:
             batch=batch, student=student, day=TODAY, mark=Mark.PRESENT, marked_by=teacher
         )
         holiday = Holiday.objects.create(day=TODAY + timedelta(days=20), name="Dashain")
-        network = OfficeNetwork.objects.create(label="Main office wifi", network="203.0.113.0/24")
-        dates = WorkFromHome.objects.create(
-            staff=counsellor,
-            starts_on=TODAY + timedelta(days=2),
-            ends_on=TODAY + timedelta(days=4),
-            reason="Looking after my mother",
-            status=WorkFromHomeStatus.WAITING,
-            asked_by_staff=counsellor,
-            asked_by_name=counsellor.name,
-        )
         session = WorkSession.objects.create(
             staff=counsellor, clocked_in_at=timezone.now() - timedelta(hours=2)
         )
@@ -178,8 +165,6 @@ def office_with_every_record(office: ConsultancyContext) -> Office:
         task=task,
         batch=batch,
         holiday=holiday,
-        network=network,
-        dates=dates,
         session=session,
     )
 
@@ -225,14 +210,12 @@ LISTS = [
     "/api/batches/teachers/",
     "/api/batches/students/",
     "/api/exports/",
-    "/api/office-networks/",
     "/api/clock/",
     f"/api/clock/month/?month={THIS_MONTH}",
     f"/api/clock/team/?month={THIS_MONTH}",
     "/api/clock/team/now/",
     "/api/clock/working-day/",
     "/api/clock/holidays/",
-    "/api/clock/work-from-home/",
     "/api/transfer-requests/",
     "/api/inbox/",
     "/api/inbox/people/",
@@ -255,7 +238,6 @@ def record_addresses(full: Office) -> list[str]:
     return [
         f"/api/staff/{s}/assigned-students/",
         f"/api/staff/{s}/progress/?from={THIS_MONTH}-01&to={TODAY.isoformat()}",
-        f"/api/clock/staff/{s}/work-from-home/",
         f"/api/clock/month/?month={THIS_MONTH}&staff={s}",
         f"/api/inbox/{s}/",
         f"/api/catalogue/course-files/{full.course_file.public_id}/link/",
@@ -305,7 +287,6 @@ class TestAnswers:
             "/api/accounts/commission/": full.commission,
             "/api/tasks/?view=given": full.task,
             "/api/batches/": full.batch,
-            "/api/office-networks/": full.network,
             "/api/clock/holidays/": full.holiday,
             "/api/fee-types/": full.fee_type,
         }
@@ -345,7 +326,6 @@ def _changing_addresses(full: Office, key: Callable[[Model], object]) -> list[tu
         ("patch", f"/api/staff/{s}/two-factor/"),
         ("post", f"/api/staff/{s}/two-factor/reset/"),
         ("get", f"/api/staff/{s}/progress/?from={THIS_MONTH}-01&to={TODAY.isoformat()}"),
-        ("get", f"/api/clock/staff/{s}/work-from-home/"),
         ("post", f"/api/clock/staff/{s}/missed-time/"),
         ("get", f"/api/inbox/{s}/"),
         ("get", f"/api/catalogue/universities/{key(full.university)}/"),
@@ -371,11 +351,8 @@ def _changing_addresses(full: Office, key: Callable[[Model], object]) -> list[tu
         ("get", f"/api/batches/{key(full.batch)}/"),
         ("post", f"/api/batches/{key(full.batch)}/students/"),
         ("get", f"/api/batches/{key(full.batch)}/attendance/{TODAY.isoformat()}/"),
-        ("delete", f"/api/office-networks/{key(full.network)}/"),
         ("delete", f"/api/clock/holidays/{key(full.holiday)}/"),
         ("post", f"/api/clock/sessions/{key(full.session)}/clock-out/"),
-        ("post", f"/api/clock/work-from-home/{key(full.dates)}/approve/"),
-        ("post", f"/api/clock/work-from-home/{key(full.dates)}/cancel/"),
     ]
 
 

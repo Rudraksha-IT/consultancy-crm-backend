@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from batches.models import Batch
 from catalogue.models import Course, University
-from clock_in.models import Holiday, WorkFromHome, WorkSession
+from clock_in.models import Holiday, WorkSession
 from commission.models import Commission
 from config.public_ids import register_record_converters
 from course_files.models import CourseFile
@@ -17,7 +17,6 @@ from documents.models import DocumentType
 from expenses.models import Expense
 from fee_types.models import FeeType
 from notifications.models import Notification
-from office_networks.models import OfficeNetwork
 from platform_admin.models import PlatformAdmin, SavedProductLogo
 from staff.models import Staff
 from tasks.models import Task
@@ -40,8 +39,6 @@ register_record_converters(
         "batch": Batch,
         "holiday": Holiday,
         "work_session": WorkSession,
-        "work_from_home": WorkFromHome,
-        "office_network": OfficeNetwork,
         "transfer_request": TransferRequest,
         "consultancy": Consultancy,
         "platform_admin": PlatformAdmin,

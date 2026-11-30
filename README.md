@@ -279,24 +279,14 @@ number matches that person's Progress tab for the same period.
 Invited people are never listed; someone who has left is listed only while they have Students or
 something counted in the period. Rows are by name.
 
-## Work From Home (issue 87)
+## Clock in from any network (ADR 0028)
 
-Part of the Clock-in Module (404 while it is off). Admins clock in and out from any network;
-other Staff only from an Office Network or on Approved Work From Home dates
-(`clock_in.services.anywhere_today`, decided by Role and dates, never by the address; ADR 0004
-note). `GET /api/clock/` answers `anywhere`: `admin`, `work_from_home` or null. A session
-clocked in on such dates is stored with `work_from_home`, and its day answers `home: true`.
-
-- `GET /api/clock/work-from-home/`: my dates (`can_ask` false for an Admin);
-  `POST` `{starts_on, ends_on|null, reason ≤ 200}` asks (start from today, within a year, end on
-  or after start); every active Admin gets a `work_from_home_asked` notification.
-- `POST /api/clock/work-from-home/<id>/cancel/`: the asker takes back a Waiting request.
-- `POST .../approve/`, `.../decline/` (Admins, Waiting only, else 409) tell the person;
-  `.../end/` (Approved, not over): started dates end today, unstarted ones become Ended.
-- `GET`/`POST /api/clock/staff/<id>/work-from-home/` (Admins): a person's dates, or set dates
-  directly (Approved at once, `work_from_home_set` notification); never for an Admin.
-- `GET /api/home/waiting/` carries `work_from_home_requests: {count, first_staff_id}` for Admins.
-- While Clock-in is off, Work From Home notifications are hidden from the bell (kept).
+Clock-in and clock-out work from any network for every active Staff member (never a Platform
+Admin). No client address is read, stored or logged. Office Networks and Work From Home were
+removed on 2026-11-30 (`work/2026-11-30-clock-in-anywhere`); their endpoints answer 404.
+`notifications 0006` deletes Work From Home notifications. For one release (ADR 0024) the old
+tables stay and the answers keep `office_network: "on"`, `anywhere: null`, `home: false`,
+`work_from_home: false/null` and `work_from_home_requests` with fixed values; ticket 04 drops them.
 
 ## Inbox (issue 86)
 
@@ -597,8 +587,7 @@ Log in at <http://acme.localhost:8080> with password `Demo-Acme-2026!` as any of
 
 It only runs when `SEED_DEMO_DATA=true` (set in `sample.env.backend`; put
 `SEED_DEMO_DATA=false` in `.env.backend` to start empty). Production never sets it and has no
-`seed` service. Clock-in works in the demo because `DEMO_OFFICE_NETWORK` (backend) and
-`DEV_CLIENT_IP` (frontend) hold the same public address. The demo itself is `demo/acme_seed.py`
+`seed` service. The demo itself is `demo/acme_seed.py`
 in the backend repo: a plain script kept outside ruff and mypy; the command around it is tested.
 
 ### Platform and dev Consultancies

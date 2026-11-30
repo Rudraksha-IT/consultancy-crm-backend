@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from clock_in.days import DaySummary, MonthSummary, SessionTimes, is_missing_clock_out
-from clock_in.models import Holiday, WorkFromHome, WorkingDayChange, WorkSessionChange
+from clock_in.models import Holiday, WorkingDayChange, WorkSessionChange
 from clock_in.services import ClockState, PersonNow
 from staff.models import Staff, StaffStatus
 
@@ -16,12 +16,14 @@ def moment(value: datetime | None) -> str | None:
 
 
 def clock_answer(state: ClockState) -> dict[str, object]:
-    """The Home clock: the server's time, the network state, and the day so far."""
+    """The Home clock: the server's time and the day so far."""
     session = state.open_session
     return {
         "now": moment(state.now),
-        "office_network": state.office_network.value,
-        "anywhere": None if state.anywhere is None else state.anywhere.value,
+        # Kept for one release with fixed values, for the frontend that is live while the backend
+        # deploys (ADR 0024); ticket 04 of work/2026-11-30-clock-in-anywhere removes it.
+        "office_network": "on",
+        "anywhere": None,
         "open": None
         if session is None
         else {"id": session.public_id, "clocked_in_at": moment(session.clocked_in_at)},
@@ -60,7 +62,9 @@ def _session_answer(session: SessionTimes, now: datetime) -> dict[str, object]:
         "missing_clock_out": is_missing_clock_out(session, now),
         "added_by_correction": session.added_by_correction,
         "clock_out_by_correction": session.clock_out_by_correction,
-        "work_from_home": session.work_from_home,
+        # Kept for one release with fixed values, for the frontend that is live while the backend
+        # deploys (ADR 0024); ticket 04 of work/2026-11-30-clock-in-anywhere removes it.
+        "work_from_home": False,
     }
 
 
@@ -82,8 +86,9 @@ def day_answer(day: DaySummary, now: datetime) -> dict[str, object]:
         "correctable": day.correctable,
         # The office's holiday on this day, by name (asked 2026-11-16).
         "holiday": day.holiday,
-        # Worked on Approved Work From Home dates: shown as "Home" (issue 87).
-        "home": any(s.work_from_home for s in day.sessions),
+        # Kept for one release with fixed values, for the frontend that is live while the backend
+        # deploys (ADR 0024); ticket 04 of work/2026-11-30-clock-in-anywhere removes it.
+        "home": False,
         "sessions": [_session_answer(s, now) for s in day.sessions],
     }
 
@@ -127,23 +132,6 @@ def working_day_change_answer(change: WorkingDayChange) -> dict[str, object]:
         "new_minutes": change.new_minutes,
         "by": change.by_name,
         "at": moment(change.at),
-    }
-
-
-def work_from_home_answer(dates: WorkFromHome) -> dict[str, object]:
-    """One set of Work From Home dates: when, why, where it is, who asked or set and answered."""
-    return {
-        "id": dates.public_id,
-        "staff_id": dates.staff.public_id,
-        "starts_on": dates.starts_on.isoformat(),
-        "ends_on": None if dates.ends_on is None else dates.ends_on.isoformat(),
-        "reason": dates.reason,
-        "status": dates.status,
-        "set_directly": dates.set_directly,
-        "asked_by": dates.asked_by_name,
-        "asked_at": moment(dates.asked_at),
-        "answered_by": dates.answered_by_name or None,
-        "answered_at": moment(dates.answered_at),
     }
 
 
