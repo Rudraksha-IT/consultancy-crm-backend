@@ -30,7 +30,6 @@ urlpatterns: list[URLPattern | URLResolver] = [
     path("api/", include("reports.urls")),
     path("api/", include("search.urls")),
     path("api/", include("exports.urls")),
-    path("api/", include("office_networks.urls")),
     path("api/", include("clock_in.urls")),
     path("api/", include("transfer_requests.urls")),
     path("api/", include("staff_progress.urls")),

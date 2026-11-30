@@ -15,8 +15,7 @@ from django.db import transaction
 from django.db.models import QuerySet
 from django.utils import timezone
 
-from clock_in.models import WorkFromHome, WorkFromHomeStatus
-from notifications.models import WORK_FROM_HOME_KINDS, Notification, NotificationKind
+from notifications.models import Notification, NotificationKind
 from notifications.types import BinNotice, NotificationPage
 from staff.actors import actor_name, stored_staff
 from staff.models import Role, Staff, StaffStatus
@@ -118,50 +117,6 @@ def _bin_notification(notice: BinNotice, recipient_id: int, kind: str) -> Notifi
     )
 
 
-def notify_work_from_home_asked(dates: WorkFromHome, asker: Staff) -> None:
-    """Tell every active Admin that `asker` asked for Work From Home dates (spec 132)."""
-    admins = list(Staff.objects.filter(role=Role.ADMIN, status=StaffStatus.ACTIVE))
-    Notification.objects.bulk_create(
-        Notification(
-            recipient=admin,
-            kind=NotificationKind.WORK_FROM_HOME_ASKED,
-            work_from_home=dates,
-            by_staff=stored_staff(asker),
-            by_name=actor_name(asker),
-        )
-        for admin in admins
-    )
-    logger.info(
-        "Work from home notifications created: work_from_home_id=%s, count=%s",
-        dates.pk,
-        len(admins),
-    )
-
-
-def notify_work_from_home_answered(dates: WorkFromHome, by: Staff) -> None:
-    """Tell the person that an Admin approved, declined or set their dates (spec 132-133)."""
-    if dates.set_directly:
-        kind = NotificationKind.WORK_FROM_HOME_SET
-    elif dates.status == WorkFromHomeStatus.APPROVED:
-        kind = NotificationKind.WORK_FROM_HOME_APPROVED
-    else:
-        kind = NotificationKind.WORK_FROM_HOME_DECLINED
-    notification = Notification.objects.create(
-        recipient_id=dates.staff_id,
-        kind=kind,
-        work_from_home=dates,
-        by_staff=stored_staff(by),
-        by_name=actor_name(by),
-    )
-    logger.info(
-        "Notification created: notification_id=%s, kind=%s, work_from_home_id=%s, staff_id=%s",
-        notification.pk,
-        kind,
-        dates.pk,
-        dates.staff_id,
-    )
-
-
 def notify_tasks_due(staff: Staff, today: date) -> None:
     """Notify `staff` once about each open Task of theirs due `today`, and once if overdue."""
     open_tasks = Task.objects.filter(assignee=staff, is_done=False).only("pk")
@@ -180,31 +135,21 @@ def notify_tasks_due(staff: Staff, today: date) -> None:
         logger.info("Due notifications added: staff_id=%s, count=%s", staff.pk, len(wanted))
 
 
-def notifications_for(
-    staff: Staff, page: int, today: date, *, clock_in_on: bool = True
-) -> NotificationPage:
+def notifications_for(staff: Staff, page: int, today: date) -> NotificationPage:
     """One page of `staff`'s notifications, newest first, after noticing Tasks that fell due.
-
-    While the Clock-in Module is off, its Work From Home notifications are hidden, not deleted.
 
     Raises:
         django.core.paginator.EmptyPage: There is no such page.
     """
     notify_tasks_due(staff, today)
-    mine = _with_task(_shown(Notification.objects.filter(recipient=staff), clock_in_on))
+    mine = _with_task(Notification.objects.filter(recipient=staff))
     found = Paginator(mine, NOTIFICATIONS_PER_PAGE).page(page)
     return NotificationPage(
         notifications=list(found),
         count=found.paginator.count,
         page=found.number,
-        unread_count=_shown(_unread(staff), clock_in_on).count(),
+        unread_count=_unread(staff).count(),
     )
-
-
-def _shown(notifications: QuerySet[Notification], clock_in_on: bool) -> QuerySet[Notification]:
-    if clock_in_on:
-        return notifications
-    return notifications.exclude(kind__in=WORK_FROM_HOME_KINDS)
 
 
 def set_read(staff: Staff, notification_id: int, *, read: bool) -> Notification:
@@ -249,6 +194,5 @@ def _with_task(notifications: QuerySet[Notification]) -> QuerySet[Notification]:
         "transfer_request__asked_by",
         "transfer_request__answered_by",
         "student",
-        "work_from_home__staff",
         "by_staff",
     )

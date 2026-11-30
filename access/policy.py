@@ -30,12 +30,8 @@ EXPENSE_ROLES = (Role.ADMIN,)
 COMMISSION_ROLES = (Role.ADMIN,)
 # Roles that export lists as CSV files and see the Export Records (spec 31b, 31c).
 EXPORT_ROLES = (Role.ADMIN,)
-# Roles that add and remove the office's Office Networks for Clock-in (spec 105).
-OFFICE_NETWORK_ROLES = (Role.ADMIN,)
 # Roles that see everyone's working hours, correct a day and set the Working Day (spec 105a-108).
 WORKING_HOURS_ROLES = (Role.ADMIN,)
-# Who clocks in from any network, and so never needs Work From Home dates (issue 87).
-CLOCK_ANYWHERE_ROLES = (Role.ADMIN,)
 # Roles that see test-prep classes; Teachers only those they teach (spec 22, 83).
 BATCH_ROLES = (Role.ADMIN, Role.COUNSELLOR, Role.TEACHER)
 # Roles that create and edit classes and fill them, and see everyone enrolled (spec 83-84, 86a).
@@ -64,15 +60,10 @@ ONLY_ADMIN_SEES_PAYMENTS_MESSAGE = "Only an Admin can see other Payments."
 ONLY_ADMIN_EXPENSES_MESSAGE = "Only an Admin can see or change Expenses."
 ONLY_ADMIN_COMMISSION_MESSAGE = "Only an Admin can see or change Commission."
 ONLY_ADMIN_EXPORTS_MESSAGE = "Only an Admin can export lists."
-ONLY_ADMIN_OFFICE_NETWORKS_MESSAGE = "Only an Admin can manage the office network."
 ONLY_ADMIN_WORKING_HOURS_MESSAGE = "Only an Admin can see and correct everyone's working hours."
 SOMEONE_ELSES_HOURS_MESSAGE = "Only an Admin can see someone else's working hours."
 PLATFORM_CANT_CLOCK_MESSAGE = "A Platform Admin can't clock in or out."
 ONLY_ACTIVE_STAFF_CLOCK_MESSAGE = "Only Staff who work here can clock in or out."
-ADMIN_NEEDS_NO_WORK_FROM_HOME_MESSAGE = (
-    "Admins can clock in from any network, so they never need Work from home dates."
-)
-ONLY_ADMIN_WORK_FROM_HOME_MESSAGE = "Only an Admin can answer or set Work from home dates."
 ONLY_ADMIN_CHANGES_PAYMENTS_MESSAGE = "Only an Admin can change or delete a Payment."
 CANT_TICK_TASK_MESSAGE = "Only the person it's for, who gave it, or an Admin can tick it."
 BATCH_ROLES_MESSAGE = "Only Admins, counsellors and teachers can see classes."
@@ -245,13 +236,6 @@ def why_cannot_export(staff: Staff) -> str | None:
     return ONLY_ADMIN_EXPORTS_MESSAGE
 
 
-def why_cannot_manage_office_networks(staff: Staff) -> str | None:
-    """Return why `staff` may not see or change the Office Networks, or None (spec 105)."""
-    if staff.status == StaffStatus.ACTIVE and staff.role in OFFICE_NETWORK_ROLES:
-        return None
-    return ONLY_ADMIN_OFFICE_NETWORKS_MESSAGE
-
-
 def why_cannot_manage_working_hours(staff: Staff) -> str | None:
     """Return why `staff` may not see everyone's hours, correct a day or set the Working Day.
 
@@ -272,34 +256,6 @@ def why_cannot_clock(staff: Staff) -> str | None:
     if staff.status == StaffStatus.ACTIVE:
         return None
     return ONLY_ACTIVE_STAFF_CLOCK_MESSAGE
-
-
-def clocks_from_any_network(staff: Staff) -> bool:
-    """Whether `staff` clocks in and out from any network, by Role alone (issue 87)."""
-    return staff.role in CLOCK_ANYWHERE_ROLES
-
-
-def why_cannot_ask_work_from_home(staff: Staff) -> str | None:
-    """Return why `staff` may not ask for Work From Home dates, or None (spec 132).
-
-    Admins clock in anywhere, so never need them; a Platform Admin never clocks.
-    """
-    reason = why_cannot_clock(staff)
-    if reason is not None:
-        return reason
-    if clocks_from_any_network(staff):
-        return ADMIN_NEEDS_NO_WORK_FROM_HOME_MESSAGE
-    return None
-
-
-def why_cannot_manage_work_from_home(staff: Staff) -> str | None:
-    """Return why `staff` may not approve, decline, set or end someone's dates, or None.
-
-    Only an Admin may (spec 133); a Platform Admin in Support Access answers as an Admin.
-    """
-    if staff.status == StaffStatus.ACTIVE and staff.role in WORKING_HOURS_ROLES:
-        return None
-    return ONLY_ADMIN_WORK_FROM_HOME_MESSAGE
 
 
 def why_cannot_use_inbox(staff: Staff) -> str | None:

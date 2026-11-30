@@ -1,9 +1,7 @@
-"""REST endpoints for Clock-in (spec 103-111, 131-133; issues 56, 87), all in the Clock-in Module.
+"""REST endpoints for Clock-in (spec 103-111; issue 56), all in the Clock-in Module.
 
 Every endpoint answers 404 while Clock-in is off, for every Role, before any other check.
-Every Staff member clocks in and out (from an Office Network, unless an Admin or on Approved Work
-From Home dates) and sees their own month. Staff ask for Work From Home dates; Admins answer,
-set and end them.
+Every Staff member clocks in and out, from any network (ADR 0028), and sees their own month.
 Admins, and a Platform Admin in Support Access, see everyone's hours, correct a day and set the
 Working Day; a Platform Admin never clocks (they are not Staff).
 """
@@ -23,15 +21,10 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from access.policy import (
-    ADMIN_NEEDS_NO_WORK_FROM_HOME_MESSAGE,
-    ONLY_ADMIN_WORK_FROM_HOME_MESSAGE,
     ONLY_ADMIN_WORKING_HOURS_MESSAGE,
     PLATFORM_CANT_CLOCK_MESSAGE,
     SOMEONE_ELSES_HOURS_MESSAGE,
-    clocks_from_any_network,
-    why_cannot_ask_work_from_home,
     why_cannot_clock,
-    why_cannot_manage_work_from_home,
     why_cannot_manage_working_hours,
 )
 from clock_in.answers import (
@@ -43,12 +36,11 @@ from clock_in.answers import (
     moment,
     person_now_answer,
     staff_answer,
-    work_from_home_answer,
     working_day_change_answer,
 )
 from clock_in.days import CorrectionRefusedError
 from clock_in.exceptions import ClockRefusedError
-from clock_in.models import Holiday, WorkFromHome, WorkSession
+from clock_in.models import Holiday, WorkSession
 from clock_in.serializers import (
     ClockOutCorrectionSerializer,
     HolidayIdsSerializer,
@@ -58,13 +50,11 @@ from clock_in.serializers import (
     NothingSerializer,
     TeamMonthQuerySerializer,
     WeeklyOffSerializer,
-    WorkFromHomeSerializer,
     WorkingDaySerializer,
 )
 from clock_in.services import (
     HolidayTakenError,
     MissedTime,
-    NotOnOfficeNetworkError,
     add_holidays,
     add_missed_time,
     clock_in,
@@ -73,7 +63,6 @@ from clock_in.services import (
     listed_holidays,
     month_corrections,
     month_of,
-    office_network_state,
     remove_holiday,
     remove_holidays,
     set_missing_clock_out,
@@ -86,21 +75,11 @@ from clock_in.services import (
     working_day_changes,
     working_day_minutes,
 )
-from clock_in.work_from_home import (
-    WorkFromHomeRefusedError,
-    answer,
-    ask,
-    cancel,
-    dates_of,
-    end,
-    set_directly,
-)
 from modules.permissions import requires_module
 from modules.types import Module
 from staff.actors import is_platform_visitor
 from staff.context import get_request_staff
 from staff.models import Staff, StaffStatus
-from tenancy.client_address import client_address
 
 ClockInModuleIsOn = requires_module(Module.CLOCK_IN)
 NO_STORE = {"Cache-Control": "no-store"}
@@ -128,22 +107,10 @@ class CanManageWorkingHours(BasePermission):
         return isinstance(user, Staff) and why_cannot_manage_working_hours(user) is None
 
 
-class CanManageWorkFromHome(BasePermission):
-    """Answering, setting and ending Work From Home dates is for Admins (spec 133)."""
-
-    message = ONLY_ADMIN_WORK_FROM_HOME_MESSAGE
-
-    def has_permission(self, request: Request, view: APIView) -> bool:
-        """Return whether the policy lets this person manage someone's dates."""
-        user = request.user
-        return isinstance(user, Staff) and why_cannot_manage_work_from_home(user) is None
-
-
 MINE = (IsAuthenticated, ClockInModuleIsOn, CanClock)
 # Anyone signed in to this office, while Clock-in is on: the holidays (ticket 17).
 EVERYONE = (IsAuthenticated, ClockInModuleIsOn)
 TEAM = (IsAuthenticated, ClockInModuleIsOn, CanManageWorkingHours)
-WORK_FROM_HOME_ADMIN = (IsAuthenticated, ClockInModuleIsOn, CanManageWorkFromHome)
 
 
 def _refused(error: Exception, code: int) -> Response:
@@ -161,12 +128,12 @@ class MyClockView(APIView):
 
     def get(self, request: Request) -> Response:
         """Return the clock for the person logged in."""
-        state = clock_state(get_request_staff(request), client_address(request))
+        state = clock_state(get_request_staff(request))
         return Response(clock_answer(state), headers=NO_STORE)
 
 
 class ClockInView(APIView):
-    """Clock in now, from an Office Network only (POST)."""
+    """Clock in now, from any network (POST; ADR 0028)."""
 
     permission_classes = MINE
     parser_classes = (JSONParser,)
@@ -174,18 +141,15 @@ class ClockInView(APIView):
     def post(self, request: Request) -> Response:
         """Open a Work Session at the server's time."""
         _check_nothing_sent(request)
-        staff, address = get_request_staff(request), client_address(request)
+        staff = get_request_staff(request)
         try:
-            marked = clock_in(staff, address)
-        except NotOnOfficeNetworkError as error:
-            # expected refusal, answered with its status; the request line logs it
-            return _refused(error, status.HTTP_403_FORBIDDEN)
+            marked = clock_in(staff)
         except ClockRefusedError as error:
             # expected refusal, answered with its status; the request line logs it
             return _refused(error, status.HTTP_400_BAD_REQUEST)
         return Response(
             {
-                "clock": clock_answer(clock_state(staff, address)),
+                "clock": clock_answer(clock_state(staff)),
                 "marked_not_clocked_out": None if marked is None else marked.isoformat(),
             },
             status=status.HTTP_201_CREATED,
@@ -193,7 +157,7 @@ class ClockInView(APIView):
 
 
 class ClockOutView(APIView):
-    """Clock out now, from an Office Network only (POST)."""
+    """Clock out now, from any network (POST; ADR 0028)."""
 
     permission_classes = MINE
     parser_classes = (JSONParser,)
@@ -201,16 +165,13 @@ class ClockOutView(APIView):
     def post(self, request: Request) -> Response:
         """Close today's Work Session at the server's time."""
         _check_nothing_sent(request)
-        staff, address = get_request_staff(request), client_address(request)
+        staff = get_request_staff(request)
         try:
-            minutes = clock_out(staff, address)
-        except NotOnOfficeNetworkError as error:
-            # expected refusal, answered with its status; the request line logs it
-            return _refused(error, status.HTTP_403_FORBIDDEN)
+            minutes = clock_out(staff)
         except ClockRefusedError as error:
             # expected refusal, answered with its status; the request line logs it
             return _refused(error, status.HTTP_400_BAD_REQUEST)
-        return Response({"clock": clock_answer(clock_state(staff, address)), "minutes": minutes})
+        return Response({"clock": clock_answer(clock_state(staff)), "minutes": minutes})
 
 
 class MonthView(APIView):
@@ -266,7 +227,6 @@ class TeamNowView(APIView):
         return Response(
             {
                 "now": moment(timezone.now()),
-                "office_network": office_network_state(client_address(request)).value,
                 "clocked_in_count": sum(1 for p in people if p.since is not None),
                 "people": [person_now_answer(p) for p in people],
             },
@@ -448,133 +408,3 @@ class MissedTimeView(APIView):
             # expected refusal, answered with its status; the request line logs it
             return _refused(error, status.HTTP_400_BAD_REQUEST)
         return Response(correction_answer(change), status=status.HTTP_201_CREATED)
-
-
-class MyWorkFromHomeView(APIView):
-    """My Work From Home dates (GET), or ask for new ones (POST) (spec 132)."""
-
-    permission_classes = MINE
-    parser_classes = (JSONParser,)
-
-    def get(self, request: Request) -> Response:
-        """Return my dates, newest first, and whether I may ask (Admins never need to)."""
-        staff = get_request_staff(request)
-        if why_cannot_ask_work_from_home(staff) is not None:
-            return Response({"can_ask": False, "results": []})
-        return Response(
-            {"can_ask": True, "results": [work_from_home_answer(d) for d in dates_of(staff.pk)]}
-        )
-
-    def post(self, request: Request) -> Response:
-        """Ask for dates; every Admin is told."""
-        staff = get_request_staff(request)
-        refusal = why_cannot_ask_work_from_home(staff)
-        if refusal is not None:
-            raise PermissionDenied(refusal)
-        body = WorkFromHomeSerializer(data=request.data)
-        body.is_valid(raise_exception=True)
-        asked = ask(staff, body.new_dates())
-        return Response(work_from_home_answer(asked), status=status.HTTP_201_CREATED)
-
-
-class CancelWorkFromHomeView(APIView):
-    """Take back my own waiting request (POST)."""
-
-    permission_classes = MINE
-    parser_classes = (JSONParser,)
-
-    def post(self, request: Request, dates_id: int) -> Response:
-        """Cancel it; anyone else's is not found."""
-        _check_nothing_sent(request)
-        try:
-            dates = cancel(dates_id, get_request_staff(request))
-        except WorkFromHome.DoesNotExist as error:
-            raise NotFound from error
-        except WorkFromHomeRefusedError as error:
-            # expected refusal, answered with its status; the request line logs it
-            return _refused(error, status.HTTP_409_CONFLICT)
-        return Response(work_from_home_answer(dates))
-
-
-class AnswerWorkFromHomeView(APIView):
-    """Approve or decline a waiting request (POST), for Admins."""
-
-    permission_classes = WORK_FROM_HOME_ADMIN
-    parser_classes = (JSONParser,)
-    approve = True
-
-    def post(self, request: Request, dates_id: int) -> Response:
-        """Answer it; the person is told."""
-        _check_nothing_sent(request)
-        try:
-            dates = answer(dates_id, get_request_staff(request), approve=self.approve)
-        except WorkFromHome.DoesNotExist as error:
-            raise NotFound from error
-        except WorkFromHomeRefusedError as error:
-            # expected refusal, answered with its status; the request line logs it
-            return _refused(error, status.HTTP_409_CONFLICT)
-        return Response(work_from_home_answer(dates))
-
-
-class ApproveWorkFromHomeView(AnswerWorkFromHomeView):
-    """Approve a waiting request (POST), for Admins."""
-
-
-class DeclineWorkFromHomeView(AnswerWorkFromHomeView):
-    """Decline a waiting request (POST), for Admins."""
-
-    approve = False
-
-
-class EndWorkFromHomeView(APIView):
-    """End Approved dates today (POST), for Admins."""
-
-    permission_classes = WORK_FROM_HOME_ADMIN
-    parser_classes = (JSONParser,)
-
-    def post(self, request: Request, dates_id: int) -> Response:
-        """End them: from tomorrow the person needs the office network again."""
-        _check_nothing_sent(request)
-        try:
-            dates = end(dates_id)
-        except WorkFromHome.DoesNotExist as error:
-            raise NotFound from error
-        except WorkFromHomeRefusedError as error:
-            # expected refusal, answered with its status; the request line logs it
-            return _refused(error, status.HTTP_409_CONFLICT)
-        return Response(work_from_home_answer(dates))
-
-
-class PersonWorkFromHomeView(APIView):
-    """One person's dates (GET), or set new ones for them directly (POST), for Admins."""
-
-    permission_classes = WORK_FROM_HOME_ADMIN
-    parser_classes = (JSONParser,)
-
-    def get(self, request: Request, staff_id: int) -> Response:
-        """Return the person's dates, and whether they need any (Admins don't)."""
-        person = Staff.objects.exclude(status=StaffStatus.INVITED).filter(pk=staff_id).first()
-        if person is None:
-            raise NotFound
-        return Response(
-            {
-                "staff": staff_answer(person),
-                "needs_dates": not clocks_from_any_network(person),
-                "results": [work_from_home_answer(d) for d in dates_of(person.pk)],
-            }
-        )
-
-    def post(self, request: Request, staff_id: int) -> Response:
-        """Set dates, Approved at once; the person is told."""
-        person = Staff.objects.filter(pk=staff_id, status=StaffStatus.ACTIVE).first()
-        if person is None:
-            raise NotFound
-        body = WorkFromHomeSerializer(data=request.data)
-        body.is_valid(raise_exception=True)
-        if clocks_from_any_network(person):
-            return Response(
-                {"detail": ADMIN_NEEDS_NO_WORK_FROM_HOME_MESSAGE},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        made = set_directly(person, body.new_dates(), by=get_request_staff(request))
-        return Response(work_from_home_answer(made), status=status.HTTP_201_CREATED)

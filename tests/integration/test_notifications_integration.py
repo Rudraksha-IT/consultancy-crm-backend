@@ -127,7 +127,6 @@ class TestGivenATask:
                     "student": {"id": str(student.public_id), "name": "Manisha Rai"},
                     "transfer_request": None,
                     "bin": None,
-                    "work_from_home": None,
                 }
             ],
         }

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from access.policy import why_cannot_link_student
-from clock_in.models import WorkFromHome
 from notifications.models import BIN_KINDS, Notification, NotificationKind
 from notifications.types import NotificationPage
 from staff.models import Staff
@@ -18,8 +17,6 @@ def notification_answer(notification: Notification, viewer: Staff) -> dict[str, 
         return _transfer_answer(notification, request)
     if notification.kind in BIN_KINDS:
         return _bin_answer(notification)
-    if notification.work_from_home is not None:
-        return _work_from_home_answer(notification, notification.work_from_home)
     task = notification.task
     assert task is not None  # noqa: S101  # the database allows only a Task or a request
     student = task.student
@@ -37,7 +34,6 @@ def notification_answer(notification: Notification, viewer: Staff) -> dict[str, 
         else None,
         "transfer_request": None,
         "bin": None,
-        "work_from_home": None,
     }
 
 
@@ -58,7 +54,6 @@ def _bin_answer(notification: Notification) -> dict[str, object]:
         "student": {"id": student.public_id, "name": student.name},
         "transfer_request": None,
         "bin": {"item": notification.bin_item, "reason": notification.bin_reason},
-        "work_from_home": None,
     }
 
 
@@ -81,32 +76,6 @@ def _transfer_answer(notification: Notification, request: TransferRequest) -> di
         "student": {"id": request.student.public_id, "name": request.student.name},
         "transfer_request": {"id": str(request.public_id), "status": request.status},
         "bin": None,
-        "work_from_home": None,
-    }
-
-
-def _work_from_home_answer(notification: Notification, dates: WorkFromHome) -> dict[str, object]:
-    """Work From Home dates asked for (to Admins), or answered or set (to the person).
-
-    The reason stays on the person's page; the bell names who acted and which dates.
-    """
-    return {
-        "id": str(notification.public_id),
-        "kind": notification.kind,
-        "created_at": notification.created_at.isoformat(),
-        "is_read": notification.read_at is not None,
-        "task": None,
-        "by": person_ref(notification.by_staff, notification.by_name),
-        "student": None,
-        "transfer_request": None,
-        "bin": None,
-        "work_from_home": {
-            "id": str(dates.public_id),
-            "staff_id": str(dates.staff.public_id),
-            "starts_on": dates.starts_on.isoformat(),
-            "ends_on": None if dates.ends_on is None else dates.ends_on.isoformat(),
-            "status": dates.status,
-        },
     }
 
 

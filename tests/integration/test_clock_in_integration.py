@@ -1,7 +1,7 @@
-"""Clock in and out from the Office Network, months, the team view, the Working Day, corrections.
+"""Clock in and out, months, the team view, the Working Day, corrections.
 
-Spec 103-111 (with 105a), issue 56, ADR 0004. Times come from the server clock only; the
-client address only decides whether clocking is allowed and is never stored or logged.
+Spec 103-111 (with 105a), issue 56, ADR 0028: clocking works from any network. Times come from
+the server clock only; no address is ever read, stored or logged.
 """
 
 from __future__ import annotations
@@ -12,7 +12,8 @@ from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
 import pytest
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
+from django.db.migrations.executor import MigrationExecutor
 from django_tenants.utils import tenant_context
 from freezegun import freeze_time
 from rest_framework import status
@@ -21,7 +22,7 @@ from clock_in.exceptions import ClockInRecordIsAppendOnlyError
 from clock_in.models import Holiday, WorkingDayChange, WorkSession, WorkSessionChange
 from modules.services import switch_modules
 from modules.types import Module
-from office_networks.models import OfficeNetwork
+from notifications.models import Notification
 from staff.models import Role, Staff, StaffStatus
 from tests.conftest import (
     ConsultancyContext,
@@ -64,13 +65,6 @@ SUNDAY = date(2026, 11, 1)
 HOLIDAYS_URL = "/api/clock/holidays/"
 EXPORTS_URL = "/api/exports/"
 
-NO_NETWORK = {"detail": "Ask your Admin to add the office network."}
-# Spec 27: the office's address may have changed; the same words for clocking in and out.
-OFF_NETWORK_MESSAGE = (
-    "This network isn't saved as an office network. At the office? The office's internet "
-    "address may have changed. Ask an Admin to open the CRM here; it takes one tap."
-)
-OFF_NETWORK_IN = OFF_NETWORK_OUT = {"detail": OFF_NETWORK_MESSAGE}
 ALREADY_IN = {"detail": "You're already clocked in."}
 NOT_IN = {"detail": "You're not clocked in today."}
 PLATFORM_CANT_CLOCK = {"detail": "A Platform Admin can't clock in or out."}
@@ -91,18 +85,10 @@ def frozen_clock() -> Iterator[None]:
 
 @pytest.fixture
 def abc(make_consultancy: ConsultancyFactory) -> ConsultancyContext:
-    """The office every test works in: Clock-in on, its wifi listed, calls from the office."""
+    """The office every test works in, with Clock-in on."""
     office = make_consultancy("ABC Education", "abcedu")
     switch_modules(office.consultancy, {Module.CLOCK_IN})
-    add_network(office, "110.44.115.0/24")
-    office.client.defaults["HTTP_X_CLIENT_IP"] = OFFICE_ADDRESS
     return office
-
-
-def add_network(office: ConsultancyContext, network: str) -> None:
-    """Store an Office Network directly."""
-    with tenant_context(office.consultancy):
-        OfficeNetwork.objects.create(label="Main office wifi", network=network)
 
 
 def at(day: date, hours: int, minutes: int = 0) -> datetime:
@@ -178,9 +164,7 @@ def day_of(answer: dict[str, Any], day: date) -> dict[str, Any]:
 
 
 class TestClockingIn:
-    def test_on_the_office_network_it_records_the_server_time(
-        self, abc: ConsultancyContext
-    ) -> None:
+    def test_it_records_the_server_time(self, abc: ConsultancyContext) -> None:
         me = abc.log_in_as(Role.COUNSELLOR)
 
         response = abc.client.post(IN_URL, format="json")
@@ -190,91 +174,27 @@ class TestClockingIn:
         body = response.json()
         assert body["marked_not_clocked_out"] is None
         assert body["clock"]["open"]["clocked_in_at"] == iso(NOW)
-        assert body["clock"]["office_network"] == "on"
+        assert "office_network" not in body["clock"]
+        assert "anywhere" not in body["clock"]
 
-    def test_an_ipv6_office_network(self, abc: ConsultancyContext) -> None:
-        add_network(abc, "2400:1a00:b030::/48")
-        abc.log_in_as(Role.FRONT_DESK)
-        abc.client.defaults["HTTP_X_CLIENT_IP"] = "2400:1a00:b030:9::1"
-
-        assert abc.client.post(IN_URL, format="json").status_code == status.HTTP_201_CREATED
-
-    def test_an_ipv6_office_group_added_from_the_suggestion_covers_every_device_in_it(
-        self, abc: ConsultancyContext
+    @pytest.mark.parametrize("address", [OFFICE_ADDRESS, HOME_ADDRESS, "2400:1a00:b030:9::1", None])
+    @pytest.mark.parametrize("role", [Role.ADMIN, Role.COUNSELLOR, Role.FRONT_DESK, Role.TEACHER])
+    def test_it_works_from_any_network_for_every_role(
+        self, abc: ConsultancyContext, address: str | None, role: Role
     ) -> None:
-        abc.log_in_as(Role.ADMIN)
-        abc.client.defaults["HTTP_X_CLIENT_IP"] = "2400:1a00:b030:9:a1b2:c3d4:e5f6:1"
-        suggested = abc.client.get("/api/office-networks/current/").json()["suggested_network"]
-        added = abc.client.post(
-            "/api/office-networks/", {"label": "Office", "network": suggested}, format="json"
-        )
-        abc.log_in_as(Role.COUNSELLOR)
-
-        tried = {}
-        for device in ("2400:1a00:b030:9::1", "2400:1a00:b030:9:ffff:ffff:ffff:fffe"):
-            abc.client.defaults["HTTP_X_CLIENT_IP"] = device
-            tried[device] = abc.client.post(IN_URL, format="json").status_code
-            abc.client.post(OUT_URL, format="json")
-        abc.client.defaults["HTTP_X_CLIENT_IP"] = "2400:1a00:b030:a::1"
-        other_group = abc.client.post(IN_URL, format="json")
-
-        assert added.status_code == status.HTTP_201_CREATED
-        assert added.json()["network"] == "2400:1a00:b030:9::/64"
-        assert set(tried.values()) == {status.HTTP_201_CREATED}
-        assert other_group.status_code == status.HTTP_403_FORBIDDEN
-        assert other_group.json() == OFF_NETWORK_IN
-
-    def test_an_ipv4_suggestion_stays_the_one_address(self, abc: ConsultancyContext) -> None:
-        with tenant_context(abc.consultancy):
-            OfficeNetwork.objects.all().delete()
-        abc.log_in_as(Role.ADMIN)
-        abc.client.defaults["HTTP_X_CLIENT_IP"] = "27.34.20.9"
-        suggested = abc.client.get("/api/office-networks/current/").json()["suggested_network"]
-        abc.client.post(
-            "/api/office-networks/", {"label": "Office", "network": suggested}, format="json"
-        )
-        abc.log_in_as(Role.COUNSELLOR)
-        abc.client.defaults["HTTP_X_CLIENT_IP"] = "27.34.20.10"
-
-        refused = abc.client.post(IN_URL, format="json")
-        abc.client.defaults["HTTP_X_CLIENT_IP"] = "27.34.20.9"
-        allowed = abc.client.post(IN_URL, format="json")
-
-        assert suggested == "27.34.20.9"
-        assert refused.json() == OFF_NETWORK_IN
-        assert allowed.status_code == status.HTTP_201_CREATED
-
-    def test_a_single_ipv6_address_saved_before_stays_only_that_address(
-        self, abc: ConsultancyContext
-    ) -> None:
-        add_network(abc, "2400:1a00:b030:9::1/128")
-        abc.log_in_as(Role.COUNSELLOR)
-        abc.client.defaults["HTTP_X_CLIENT_IP"] = "2400:1a00:b030:9::2"
-
-        refused = abc.client.post(IN_URL, format="json")
-        abc.client.defaults["HTTP_X_CLIENT_IP"] = "2400:1a00:b030:9::1"
-        allowed = abc.client.post(IN_URL, format="json")
-
-        assert refused.status_code == status.HTTP_403_FORBIDDEN
-        assert allowed.status_code == status.HTTP_201_CREATED
-
-    @pytest.mark.parametrize("address", [HOME_ADDRESS, None, "not-an-address", "10.0.0.5"])
-    def test_anywhere_else_is_refused_and_nothing_recorded(
-        self, abc: ConsultancyContext, address: str | None
-    ) -> None:
-        abc.log_in_as(Role.COUNSELLOR)
-        if address is None:
-            del abc.client.defaults["HTTP_X_CLIENT_IP"]
-        else:
+        """ADR 0028: the network is never checked; any address sent is ignored."""
+        me = abc.log_in_as(role)
+        if address is not None:
             abc.client.defaults["HTTP_X_CLIENT_IP"] = address
 
-        response = abc.client.post(IN_URL, format="json")
+        clocked_in = abc.client.post(IN_URL, format="json")
+        clocked_out = abc.client.post(OUT_URL, format="json")
 
-        assert response.status_code == status.HTTP_403_FORBIDDEN
-        assert response.json() == OFF_NETWORK_IN
-        assert sessions(abc) == []
+        assert clocked_in.status_code == status.HTTP_201_CREATED
+        assert clocked_out.status_code == status.HTTP_200_OK
+        assert sessions(abc) == [(me.pk, NOW, NOW, False)]
 
-    def test_the_address_only_counts_with_the_internal_token(self, abc: ConsultancyContext) -> None:
+    def test_the_internal_token_is_still_required(self, abc: ConsultancyContext) -> None:
         abc.log_in_as(Role.COUNSELLOR)
         abc.client.defaults["HTTP_X_INTERNAL_TOKEN"] = "wrong"  # noqa: S105  # test-only
 
@@ -283,18 +203,21 @@ class TestClockingIn:
         assert response.status_code == status.HTTP_403_FORBIDDEN
         assert sessions(abc) == []
 
-    def test_with_no_office_network_staff_are_told_to_ask_their_admin(
-        self, abc: ConsultancyContext
-    ) -> None:
-        with tenant_context(abc.consultancy):
-            OfficeNetwork.objects.all().delete()
-        abc.log_in_as(Role.TEACHER)
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "/api/office-networks/",
+            "/api/office-networks/current/",
+            f"/api/office-networks/{SOME_UUID}/",
+        ],
+    )
+    def test_the_office_network_addresses_are_gone(self, abc: ConsultancyContext, url: str) -> None:
+        abc.log_in_as(Role.ADMIN)
 
-        response = abc.client.post(IN_URL, format="json")
-
-        assert response.status_code == status.HTTP_403_FORBIDDEN
-        assert response.json() == NO_NETWORK
-        assert sessions(abc) == []
+        assert abc.client.get(url).status_code == status.HTTP_404_NOT_FOUND
+        assert (
+            abc.client.post(url, {"label": "Office", "network": "27.34.20.9"}, format="json")
+        ).status_code == status.HTTP_404_NOT_FOUND
 
     def test_clocking_in_twice_today_is_refused(self, abc: ConsultancyContext) -> None:
         me = abc.log_in_as(Role.COUNSELLOR)
@@ -336,20 +259,18 @@ class TestClockingIn:
         with pytest.raises(IntegrityError), transaction.atomic():
             worked(abc, me, at(TODAY, 10))
 
-    def test_the_address_is_never_logged_or_stored(
+    def test_no_address_is_logged_or_stored(
         self, abc: ConsultancyContext, json_logs: JsonLogs
     ) -> None:
         abc.log_in_as(Role.COUNSELLOR)
+        abc.client.defaults["HTTP_X_CLIENT_IP"] = HOME_ADDRESS
 
         abc.client.post(IN_URL, format="json")
         abc.client.get(CLOCK_URL)
         abc.client.post(OUT_URL, format="json")
-        abc.client.defaults["HTTP_X_CLIENT_IP"] = HOME_ADDRESS
-        abc.client.post(IN_URL, format="json")
 
-        assert OFFICE_ADDRESS not in json_logs.text()
         assert HOME_ADDRESS not in json_logs.text()
-        assert OFFICE_ADDRESS not in str(sessions(abc))
+        assert HOME_ADDRESS not in str(sessions(abc))
         assert {field.name for field in WorkSession._meta.get_fields()} == {
             "id",
             "public_id",
@@ -359,7 +280,6 @@ class TestClockingIn:
             "not_clocked_out",
             "added_by_correction",
             "clock_out_by_correction",
-            "work_from_home",
         }
 
 
@@ -397,17 +317,6 @@ class TestClockingOut:
         assert response.json() == NOT_IN
         assert sessions(abc) == [(me.pk, at(WEDNESDAY, 9), None, False)]
 
-    def test_off_the_office_network_it_is_refused(self, abc: ConsultancyContext) -> None:
-        me = abc.log_in_as(Role.COUNSELLOR)
-        worked(abc, me, at(TODAY, 9))
-        abc.client.defaults["HTTP_X_CLIENT_IP"] = HOME_ADDRESS
-
-        response = abc.client.post(OUT_URL, format="json")
-
-        assert response.status_code == status.HTTP_403_FORBIDDEN
-        assert response.json() == OFF_NETWORK_OUT
-        assert sessions(abc) == [(me.pk, at(TODAY, 9), None, False)]
-
 
 class TestMyClock:
     def test_not_clocked_in(self, abc: ConsultancyContext) -> None:
@@ -418,8 +327,6 @@ class TestMyClock:
         assert response.status_code == status.HTTP_200_OK
         assert response.json() == {
             "now": iso(NOW),
-            "office_network": "on",
-            "anywhere": None,
             "open": None,
             "forgotten_day": None,
             "today_minutes": 0,
@@ -449,25 +356,6 @@ class TestMyClock:
 
         assert body["open"] is None
         assert body["forgotten_day"] == WEDNESDAY.isoformat()
-
-    @pytest.mark.parametrize(
-        ("address", "networks", "state"),
-        [
-            (OFFICE_ADDRESS, True, "on"),
-            (HOME_ADDRESS, True, "off"),
-            (OFFICE_ADDRESS, False, "none"),
-        ],
-    )
-    def test_the_office_network_state(
-        self, abc: ConsultancyContext, address: str, *, networks: bool, state: str
-    ) -> None:
-        if not networks:
-            with tenant_context(abc.consultancy):
-                OfficeNetwork.objects.all().delete()
-        abc.log_in_as(Role.COUNSELLOR)
-        abc.client.defaults["HTTP_X_CLIENT_IP"] = address
-
-        assert abc.client.get(CLOCK_URL).json()["office_network"] == state
 
 
 class TestMyMonth:
@@ -515,7 +403,6 @@ class TestMyMonth:
             "corrected": False,
             "correctable": True,
             "holiday": None,
-            "home": False,
             "sessions": [
                 {
                     "id": tuesday["sessions"][0]["id"],
@@ -524,7 +411,6 @@ class TestMyMonth:
                     "missing_clock_out": False,
                     "added_by_correction": False,
                     "clock_out_by_correction": False,
-                    "work_from_home": False,
                 }
             ],
         }
@@ -638,7 +524,7 @@ class TestWhoIsInNow:
         assert response.status_code == status.HTTP_200_OK
         body = response.json()
         assert body["clocked_in_count"] == 1
-        assert body["office_network"] == "on"
+        assert "office_network" not in body
         people = {p["id"]: p for p in body["people"]}
         assert set(people) == {str(admin.public_id), str(sita.public_id), str(hari.public_id)}
         assert people[str(sita.public_id)]["state"] == "in"
@@ -1693,7 +1579,6 @@ class TestPlatformAdmin:
         self, abc: ConsultancyContext, platform_site: PlatformContext
     ) -> None:
         visitor = open_as_platform_admin(platform_site, abc).client
-        visitor.defaults["HTTP_X_CLIENT_IP"] = OFFICE_ADDRESS
 
         clock_in = visitor.post(IN_URL, format="json")
         clock_out = visitor.post(OUT_URL, format="json")
@@ -1941,3 +1826,86 @@ class TestWhoMay:
         assert response.status_code == status.HTTP_403_FORBIDDEN
         assert sessions(abc) == []
         assert abc.client.get(MONTH_URL).status_code == status.HTTP_200_OK
+
+
+class TestNoWorkFromHome:
+    """Work From Home is gone (clock in from anywhere, 2026-11-30)."""
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "/api/clock/work-from-home/",
+            f"/api/clock/work-from-home/{SOME_UUID}/cancel/",
+            f"/api/clock/work-from-home/{SOME_UUID}/approve/",
+            f"/api/clock/work-from-home/{SOME_UUID}/decline/",
+            f"/api/clock/work-from-home/{SOME_UUID}/end/",
+        ],
+    )
+    def test_its_addresses_are_gone(self, abc: ConsultancyContext, url: str) -> None:
+        abc.log_in_as(Role.ADMIN)
+
+        assert abc.client.get(url).status_code == status.HTTP_404_NOT_FOUND
+        assert abc.client.post(url, {}, format="json").status_code == status.HTTP_404_NOT_FOUND
+
+    def test_a_persons_dates_are_gone(self, abc: ConsultancyContext) -> None:
+        abc.log_in_as(Role.ADMIN)
+        sita = abc.add_staff(Role.COUNSELLOR, email="sita@abc.test")
+
+        url = f"/api/clock/staff/{sita.public_id}/work-from-home/"
+        assert abc.client.get(url).status_code == status.HTTP_404_NOT_FOUND
+
+    def test_no_home_on_days_or_waiting(self, abc: ConsultancyContext) -> None:
+        me = abc.log_in_as(Role.ADMIN)
+        worked(abc, me, at(TUESDAY, 9), at(TUESDAY, 13))
+
+        month = abc.client.get(MONTH_URL).json()
+        waiting = abc.client.get("/api/home/waiting/").json()
+
+        tuesday = day_of(month, TUESDAY)
+        assert "home" not in tuesday
+        assert "work_from_home" not in tuesday["sessions"][0]
+        assert "work_from_home_requests" not in waiting
+
+
+class TestRemovalMigrations:
+    """Work From Home and the Office Networks leave the database (2026-11-30)."""
+
+    def test_dates_their_notifications_and_the_networks_go_and_sessions_stay(
+        self, abc: ConsultancyContext
+    ) -> None:
+        sita = abc.add_staff(Role.COUNSELLOR, email="sita@abc.test")
+        admin = abc.add_staff(Role.ADMIN, email="boss@abc.test")
+        before = [("clock_in", "0005_public_id"), ("notifications", "0005_public_id")]
+        with tenant_context(abc.consultancy):
+            executor = MigrationExecutor(connection)
+            executor.migrate(before)
+            old = executor.loader.project_state(before).apps
+            dates = old.get_model("clock_in", "WorkFromHome").objects.create(
+                staff_id=sita.pk,
+                starts_on=TODAY,
+                reason="Looking after my mother",
+                status="approved",
+                asked_by_staff_id=sita.pk,
+                asked_by_name="Sita",
+            )
+            old.get_model("notifications", "Notification").objects.create(
+                recipient_id=admin.pk,
+                kind="work_from_home_asked",
+                work_from_home_id=dates.pk,
+                by_name="Sita",
+            )
+            session = old.get_model("clock_in", "WorkSession").objects.create(
+                staff_id=sita.pk, clocked_in_at=at(TODAY, 9), work_from_home=True
+            )
+            with connection.cursor() as cursor:
+                cursor.execute("CREATE TABLE office_networks_officenetwork (id bigint PRIMARY KEY)")
+                cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
+            executor = MigrationExecutor(connection)
+            executor.loader.build_graph()
+            executor.migrate(executor.loader.graph.leaf_nodes())
+
+            assert WorkSession.objects.filter(pk=session.pk).exists()
+            assert not Notification.objects.exists()
+            tables = connection.introspection.table_names()
+            assert "clock_in_workfromhome" not in tables
+            assert "office_networks_officenetwork" not in tables

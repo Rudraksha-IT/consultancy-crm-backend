@@ -49,10 +49,6 @@ def waiting_answer(waiting: Waiting) -> dict[str, object]:
         "documents_waiting": waiting.documents,
         "transfer_requests_waiting": waiting.transfer_requests,
         "documents_in_bin": waiting.documents_in_bin,
-        "work_from_home_requests": {
-            "count": waiting.work_from_home_requests,
-            "first_staff_id": waiting.work_from_home_first_staff_id,
-        },
         "visa_appointments": {
             "count": waiting.appointment_count,
             "results": [

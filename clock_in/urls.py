@@ -3,19 +3,13 @@ from __future__ import annotations
 from django.urls import URLPattern, path
 
 from clock_in.views import (
-    ApproveWorkFromHomeView,
-    CancelWorkFromHomeView,
     ClockInView,
     ClockOutView,
-    DeclineWorkFromHomeView,
-    EndWorkFromHomeView,
     HolidaysView,
     HolidayView,
     MissedTimeView,
     MonthView,
     MyClockView,
-    MyWorkFromHomeView,
-    PersonWorkFromHomeView,
     SetClockOutView,
     TeamMonthView,
     TeamNowView,
@@ -43,31 +37,5 @@ urlpatterns: list[URLPattern] = [
         "clock/staff/<staff:staff_id>/missed-time/",
         MissedTimeView.as_view(),
         name="clock-missed-time",
-    ),
-    path("clock/work-from-home/", MyWorkFromHomeView.as_view(), name="clock-work-from-home"),
-    path(
-        "clock/work-from-home/<work_from_home:dates_id>/cancel/",
-        CancelWorkFromHomeView.as_view(),
-        name="clock-work-from-home-cancel",
-    ),
-    path(
-        "clock/work-from-home/<work_from_home:dates_id>/approve/",
-        ApproveWorkFromHomeView.as_view(),
-        name="clock-work-from-home-approve",
-    ),
-    path(
-        "clock/work-from-home/<work_from_home:dates_id>/decline/",
-        DeclineWorkFromHomeView.as_view(),
-        name="clock-work-from-home-decline",
-    ),
-    path(
-        "clock/work-from-home/<work_from_home:dates_id>/end/",
-        EndWorkFromHomeView.as_view(),
-        name="clock-work-from-home-end",
-    ),
-    path(
-        "clock/staff/<staff:staff_id>/work-from-home/",
-        PersonWorkFromHomeView.as_view(),
-        name="clock-person-work-from-home",
     ),
 ]

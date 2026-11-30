@@ -8,16 +8,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
-from uuid import UUID
 
 from django.db.models import Q, QuerySet
 from django.utils import timezone
 
-from access.policy import why_cannot_manage_work_from_home
 from applications.appointments import Booked
 from applications.models import Visa
 from applications.statuses import VisaStatus
-from clock_in.work_from_home import waiting as work_from_home_waiting
 from documents.bin import count_in_bin
 from documents.services import waiting_count
 from staff.actors import is_platform_visitor
@@ -49,17 +46,13 @@ class Waiting:
     documents_in_bin: int
     appointment_count: int
     appointments: list[UpcomingAppointment]
-    # Work From Home requests waiting for an Admin, and whose is oldest (issue 87).
-    work_from_home_requests: int = 0
-    work_from_home_first_staff_id: UUID | None = None
 
 
-def waiting_on(staff: Staff, *, clock_in_on: bool = False) -> Waiting:
+def waiting_on(staff: Staff) -> Waiting:
     """What waits on `staff`.
 
-    An Admin (or a Platform Admin inside) sees everyone's Documents and, with Clock-in on, the
-    Work From Home requests; a Counsellor their own Students' Documents and Visa appointments in
-    the next 7 days.
+    An Admin (or a Platform Admin inside) sees everyone's Documents; a Counsellor their own
+    Students' Documents and Visa appointments in the next 7 days.
     """
     everyone = staff.role == Role.ADMIN or is_platform_visitor(staff)
     students = Student.objects.all()
@@ -70,12 +63,7 @@ def waiting_on(staff: Staff, *, clock_in_on: bool = False) -> Waiting:
         if staff.role == Role.COUNSELLOR and not is_platform_visitor(staff)
         else []
     )
-    requests: list[UUID] = []
-    if clock_in_on and why_cannot_manage_work_from_home(staff) is None:
-        requests = list(work_from_home_waiting().values_list("staff__public_id", flat=True))
     return Waiting(
-        work_from_home_requests=len(requests),
-        work_from_home_first_staff_id=requests[0] if requests else None,
         documents=waiting_count(students),
         transfer_requests=waiting_for(staff).count(),
         documents_in_bin=count_in_bin() if staff.role == Role.ADMIN else 0,

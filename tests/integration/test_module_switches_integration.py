@@ -37,13 +37,13 @@ ALL_OFF = dict.fromkeys(SWITCHABLE, False)
 ALL_ON = dict.fromkeys(SWITCHABLE, True)
 # One of each switchable Module's endpoints that an Admin can read. Each Module's own tests check
 # every endpoint and Role (test_batches_integration, test_communication_integration,
-# test_fees_integration, test_reports_integration and test_office_networks_integration).
+# test_fees_integration, test_reports_integration and test_clock_in_integration).
 MODULE_URLS = {
     "batches": "/api/batches/",
     "communication": "/api/messages/",
     "accounts": "/api/accounts/student-fees/",
     "reports": "/api/reports/students/?months=6",
-    "clock_in": "/api/office-networks/",
+    "clock_in": "/api/clock/working-day/",
 }
 MODULES = list(MODULE_URLS)
 

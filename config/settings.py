@@ -14,7 +14,6 @@ from config.logging import (
     read_log_level,
     read_slow_request_ms,
 )
-from config.office_networks import read_office_network_limits
 from config.two_factor import read_two_factor_settings
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -59,11 +58,6 @@ PLATFORM_ADMIN_TWO_FACTOR_DEFAULT = _TWO_FACTOR.platform_admin_default
 # Whether every new Staff member starts with two-step login on (issue 62); existing Staff keep
 # theirs.
 STAFF_TWO_FACTOR_DEFAULT = _TWO_FACTOR.staff_default
-
-# Office Networks (issue 55, ADR 0004): how many an office may have (OFFICE_NETWORKS_MAX, default
-# 20) and the widest range (OFFICE_NETWORK_IPV4_WIDEST_PREFIX 24, OFFICE_NETWORK_IPV6_WIDEST_PREFIX
-# 48); ranges can only be made narrower. A bad value stops the server at start-up.
-OFFICE_NETWORK_LIMITS = read_office_network_limits(os.environ)
 
 # The job queue's worker (issue 60): it checks the queue every JOB_POLL_SECONDS (1-60, default 5)
 # and a job running longer than JOB_TIMEOUT_SECONDS (60-86400, default 900) counts as stuck.
@@ -117,7 +111,6 @@ TENANT_APPS = [
     "reports",
     "search",
     "exports",
-    "office_networks",
     "clock_in",
     "transfer_requests",
     "staff_progress",

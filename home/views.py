@@ -15,13 +15,10 @@ from home.answers import pipeline_answer, progress_row, waiting_answer
 from home.serializers import NoQuerySerializer, ProgressQuerySerializer
 from home.services import progress_of_student, progress_of_students, stage_counts
 from home.waiting import waiting_on
-from modules.services import is_module_on
-from modules.types import Module
 from staff.context import get_request_staff
 from staff.models import Role, Staff, StaffStatus
 from students.models import Student
 from students.permissions import CanSeeStudents
-from tenancy.context import get_request_consultancy
 
 ONLY_ADMIN_SEES_MESSAGE = "Only an Admin can see this."
 
@@ -96,8 +93,7 @@ class WaitingView(APIView):
     def get(self, request: Request) -> Response:
         """Return the counts and the first few interviews."""
         NoQuerySerializer(data=request.query_params).is_valid(raise_exception=True)
-        clock_in_on = is_module_on(get_request_consultancy(request), Module.CLOCK_IN)
-        waiting = waiting_on(get_request_staff(request), clock_in_on=clock_in_on)
+        waiting = waiting_on(get_request_staff(request))
         return Response(waiting_answer(waiting))
 
 
