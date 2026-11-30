@@ -20,6 +20,10 @@ def clock_answer(state: ClockState) -> dict[str, object]:
     session = state.open_session
     return {
         "now": moment(state.now),
+        # Kept for one release with fixed values, for the frontend that is live while the backend
+        # deploys (ADR 0024); ticket 04 of work/2026-11-30-clock-in-anywhere removes it.
+        "office_network": "on",
+        "anywhere": None,
         "open": None
         if session is None
         else {"id": session.public_id, "clocked_in_at": moment(session.clocked_in_at)},
@@ -58,6 +62,9 @@ def _session_answer(session: SessionTimes, now: datetime) -> dict[str, object]:
         "missing_clock_out": is_missing_clock_out(session, now),
         "added_by_correction": session.added_by_correction,
         "clock_out_by_correction": session.clock_out_by_correction,
+        # Kept for one release with fixed values, for the frontend that is live while the backend
+        # deploys (ADR 0024); ticket 04 of work/2026-11-30-clock-in-anywhere removes it.
+        "work_from_home": False,
     }
 
 
@@ -79,6 +86,9 @@ def day_answer(day: DaySummary, now: datetime) -> dict[str, object]:
         "correctable": day.correctable,
         # The office's holiday on this day, by name (asked 2026-11-16).
         "holiday": day.holiday,
+        # Kept for one release with fixed values, for the frontend that is live while the backend
+        # deploys (ADR 0024); ticket 04 of work/2026-11-30-clock-in-anywhere removes it.
+        "home": False,
         "sessions": [_session_answer(s, now) for s in day.sessions],
     }
 

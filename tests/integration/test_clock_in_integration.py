@@ -174,8 +174,9 @@ class TestClockingIn:
         body = response.json()
         assert body["marked_not_clocked_out"] is None
         assert body["clock"]["open"]["clocked_in_at"] == iso(NOW)
-        assert "office_network" not in body["clock"]
-        assert "anywhere" not in body["clock"]
+        # Fixed values kept one release for the live frontend (ADR 0024; ticket 04 removes them).
+        assert body["clock"]["office_network"] == "on"
+        assert body["clock"]["anywhere"] is None
 
     @pytest.mark.parametrize("address", [OFFICE_ADDRESS, HOME_ADDRESS, "2400:1a00:b030:9::1", None])
     @pytest.mark.parametrize("role", [Role.ADMIN, Role.COUNSELLOR, Role.FRONT_DESK, Role.TEACHER])
@@ -327,6 +328,8 @@ class TestMyClock:
         assert response.status_code == status.HTTP_200_OK
         assert response.json() == {
             "now": iso(NOW),
+            "office_network": "on",
+            "anywhere": None,
             "open": None,
             "forgotten_day": None,
             "today_minutes": 0,
@@ -403,6 +406,7 @@ class TestMyMonth:
             "corrected": False,
             "correctable": True,
             "holiday": None,
+            "home": False,
             "sessions": [
                 {
                     "id": tuesday["sessions"][0]["id"],
@@ -411,6 +415,7 @@ class TestMyMonth:
                     "missing_clock_out": False,
                     "added_by_correction": False,
                     "clock_out_by_correction": False,
+                    "work_from_home": False,
                 }
             ],
         }
@@ -524,7 +529,7 @@ class TestWhoIsInNow:
         assert response.status_code == status.HTTP_200_OK
         body = response.json()
         assert body["clocked_in_count"] == 1
-        assert "office_network" not in body
+        assert body["office_network"] == "on"
         people = {p["id"]: p for p in body["people"]}
         assert set(people) == {str(admin.public_id), str(sita.public_id), str(hari.public_id)}
         assert people[str(sita.public_id)]["state"] == "in"
@@ -1854,7 +1859,10 @@ class TestNoWorkFromHome:
         url = f"/api/clock/staff/{sita.public_id}/work-from-home/"
         assert abc.client.get(url).status_code == status.HTTP_404_NOT_FOUND
 
-    def test_no_home_on_days_or_waiting(self, abc: ConsultancyContext) -> None:
+    def test_its_old_fields_have_fixed_values_for_one_release(
+        self, abc: ConsultancyContext
+    ) -> None:
+        """The live frontend still reads them while the backend deploys (ADR 0024; ticket 04)."""
         me = abc.log_in_as(Role.ADMIN)
         worked(abc, me, at(TUESDAY, 9), at(TUESDAY, 13))
 
@@ -1862,15 +1870,15 @@ class TestNoWorkFromHome:
         waiting = abc.client.get("/api/home/waiting/").json()
 
         tuesday = day_of(month, TUESDAY)
-        assert "home" not in tuesday
-        assert "work_from_home" not in tuesday["sessions"][0]
-        assert "work_from_home_requests" not in waiting
+        assert tuesday["home"] is False
+        assert tuesday["sessions"][0]["work_from_home"] is False
+        assert waiting["work_from_home_requests"] == {"count": 0, "first_staff_id": None}
 
 
 class TestRemovalMigrations:
     """Work From Home and the Office Networks leave the database (2026-11-30)."""
 
-    def test_dates_their_notifications_and_the_networks_go_and_sessions_stay(
+    def test_their_notifications_go_and_the_old_tables_stay_for_one_release(
         self, abc: ConsultancyContext
     ) -> None:
         sita = abc.add_staff(Role.COUNSELLOR, email="sita@abc.test")
@@ -1898,14 +1906,17 @@ class TestRemovalMigrations:
                 staff_id=sita.pk, clocked_in_at=at(TODAY, 9), work_from_home=True
             )
             with connection.cursor() as cursor:
-                cursor.execute("CREATE TABLE office_networks_officenetwork (id bigint PRIMARY KEY)")
                 cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
             executor = MigrationExecutor(connection)
             executor.loader.build_graph()
             executor.migrate(executor.loader.graph.leaf_nodes())
 
+            new = WorkSession.objects.create(staff_id=admin.pk, clocked_in_at=at(TODAY, 10))
+
             assert WorkSession.objects.filter(pk=session.pk).exists()
+            assert WorkSession.objects.filter(pk=new.pk).exists()
             assert not Notification.objects.exists()
+            # ADR 0024: the live backend may still read them while this deploys; ticket 04
+            # drops them in the next release.
             tables = connection.introspection.table_names()
-            assert "clock_in_workfromhome" not in tables
-            assert "office_networks_officenetwork" not in tables
+            assert "clock_in_workfromhome" in tables

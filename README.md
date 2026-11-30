@@ -283,8 +283,10 @@ something counted in the period. Rows are by name.
 
 Clock-in and clock-out work from any network for every active Staff member (never a Platform
 Admin). No client address is read, stored or logged. Office Networks and Work From Home were
-removed on 2026-11-30 (`work/2026-11-30-clock-in-anywhere`); their endpoints answer 404 and the
-migrations `notifications 0006` and `clock_in 0006` delete their data and drop their tables.
+removed on 2026-11-30 (`work/2026-11-30-clock-in-anywhere`); their endpoints answer 404.
+`notifications 0006` deletes Work From Home notifications. For one release (ADR 0024) the old
+tables stay and the answers keep `office_network: "on"`, `anywhere: null`, `home: false`,
+`work_from_home: false/null` and `work_from_home_requests` with fixed values; ticket 04 drops them.
 
 ## Inbox (issue 86)
 

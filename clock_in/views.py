@@ -227,6 +227,10 @@ class TeamNowView(APIView):
         return Response(
             {
                 "now": moment(timezone.now()),
+                # Kept one release with a fixed value, for the frontend that is live while the
+                # backend deploys (ADR 0024); ticket 04 of work/2026-11-30-clock-in-anywhere
+                # removes it.
+                "office_network": "on",
                 "clocked_in_count": sum(1 for p in people if p.since is not None),
                 "people": [person_now_answer(p) for p in people],
             },

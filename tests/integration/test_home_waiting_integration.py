@@ -41,6 +41,7 @@ NOTHING_WAITING = {
     "documents_waiting": 0,
     "transfer_requests_waiting": 0,
     "documents_in_bin": 0,
+    "work_from_home_requests": {"count": 0, "first_staff_id": None},
     "visa_appointments": {"count": 0, "results": []},
 }
 

@@ -34,6 +34,8 @@ def notification_answer(notification: Notification, viewer: Staff) -> dict[str, 
         else None,
         "transfer_request": None,
         "bin": None,
+        # Kept for one release, for the live frontend (ADR 0024); ticket 04 removes it.
+        "work_from_home": None,
     }
 
 
@@ -54,6 +56,8 @@ def _bin_answer(notification: Notification) -> dict[str, object]:
         "student": {"id": student.public_id, "name": student.name},
         "transfer_request": None,
         "bin": {"item": notification.bin_item, "reason": notification.bin_reason},
+        # Kept for one release, for the live frontend (ADR 0024); ticket 04 removes it.
+        "work_from_home": None,
     }
 
 
@@ -76,6 +80,8 @@ def _transfer_answer(notification: Notification, request: TransferRequest) -> di
         "student": {"id": request.student.public_id, "name": request.student.name},
         "transfer_request": {"id": str(request.public_id), "status": request.status},
         "bin": None,
+        # Kept for one release, for the live frontend (ADR 0024); ticket 04 removes it.
+        "work_from_home": None,
     }
 
 

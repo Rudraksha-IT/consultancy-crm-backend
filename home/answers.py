@@ -49,6 +49,9 @@ def waiting_answer(waiting: Waiting) -> dict[str, object]:
         "documents_waiting": waiting.documents,
         "transfer_requests_waiting": waiting.transfer_requests,
         "documents_in_bin": waiting.documents_in_bin,
+        # Kept for one release with fixed values, for the frontend that is live while the backend
+        # deploys (ADR 0024); ticket 04 of work/2026-11-30-clock-in-anywhere removes it.
+        "work_from_home_requests": {"count": 0, "first_staff_id": None},
         "visa_appointments": {
             "count": waiting.appointment_count,
             "results": [

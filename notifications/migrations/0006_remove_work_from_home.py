@@ -1,4 +1,8 @@
-"""Work From Home is gone (clock in from anywhere, 2026-11-30): its notifications go first."""
+"""Work From Home is gone (clock in from anywhere, 2026-11-30): its notifications are deleted.
+
+The column and constraints stay in the database for one release, so the backend that is live
+while this runs keeps working (ADR 0024: remove in a later deploy). Ticket 04 drops them.
+"""
 
 from __future__ import annotations
 
@@ -34,81 +38,89 @@ class Migration(migrations.Migration):
 
     operations = [
         migrations.RunPython(delete_work_from_home_notifications, migrations.RunPython.noop),
-        migrations.RemoveConstraint(
-            model_name="notification",
-            name="notifications_known_kind",
-        ),
-        migrations.RemoveConstraint(
-            model_name="notification",
-            name="notifications_about_one_thing",
-        ),
-        migrations.RemoveField(
-            model_name="notification",
-            name="work_from_home",
-        ),
-        migrations.AlterField(
-            model_name="notification",
-            name="kind",
-            field=models.CharField(
-                choices=[
-                    ("assigned", "Assigned"),
-                    ("due_today", "Due Today"),
-                    ("overdue", "Overdue"),
-                    ("transfer_asked", "Transfer Asked"),
-                    ("transfer_approved", "Transfer Approved"),
-                    ("transfer_declined", "Transfer Declined"),
-                    ("bin_added", "Bin Added"),
-                    ("bin_restored", "Bin Restored"),
-                    ("bin_deleted", "Bin Deleted"),
-                ],
-                max_length=30,
-            ),
-        ),
-        migrations.AddConstraint(
-            model_name="notification",
-            constraint=models.CheckConstraint(
-                condition=models.Q(
-                    (
-                        "kind__in",
-                        [
-                            "assigned",
-                            "due_today",
-                            "overdue",
-                            "transfer_asked",
-                            "transfer_approved",
-                            "transfer_declined",
-                            "bin_added",
-                            "bin_restored",
-                            "bin_deleted",
+        migrations.SeparateDatabaseAndState(
+            state_operations=[
+                migrations.RemoveConstraint(
+                    model_name="notification",
+                    name="notifications_known_kind",
+                ),
+                migrations.RemoveConstraint(
+                    model_name="notification",
+                    name="notifications_about_one_thing",
+                ),
+                migrations.RemoveField(
+                    model_name="notification",
+                    name="work_from_home",
+                ),
+                migrations.AlterField(
+                    model_name="notification",
+                    name="kind",
+                    field=models.CharField(
+                        choices=[
+                            ("assigned", "Assigned"),
+                            ("due_today", "Due Today"),
+                            ("overdue", "Overdue"),
+                            ("transfer_asked", "Transfer Asked"),
+                            ("transfer_approved", "Transfer Approved"),
+                            ("transfer_declined", "Transfer Declined"),
+                            ("bin_added", "Bin Added"),
+                            ("bin_restored", "Bin Restored"),
+                            ("bin_deleted", "Bin Deleted"),
                         ],
-                    )
+                        max_length=30,
+                    ),
                 ),
-                name="notifications_known_kind",
-            ),
-        ),
-        migrations.AddConstraint(
-            model_name="notification",
-            constraint=models.CheckConstraint(
-                condition=models.Q(
-                    models.Q(
-                        ("kind__in", ("assigned", "due_today", "overdue")),
-                        ("task__isnull", False),
-                        ("transfer_request__isnull", True),
+                migrations.AddConstraint(
+                    model_name="notification",
+                    constraint=models.CheckConstraint(
+                        condition=models.Q(
+                            (
+                                "kind__in",
+                                [
+                                    "assigned",
+                                    "due_today",
+                                    "overdue",
+                                    "transfer_asked",
+                                    "transfer_approved",
+                                    "transfer_declined",
+                                    "bin_added",
+                                    "bin_restored",
+                                    "bin_deleted",
+                                ],
+                            )
+                        ),
+                        name="notifications_known_kind",
                     ),
-                    models.Q(
-                        ("kind__in", ("transfer_asked", "transfer_approved", "transfer_declined")),
-                        ("task__isnull", True),
-                        ("transfer_request__isnull", False),
-                    ),
-                    models.Q(
-                        ("kind__in", ("bin_added", "bin_restored", "bin_deleted")),
-                        ("student__isnull", False),
-                        ("task__isnull", True),
-                        ("transfer_request__isnull", True),
-                    ),
-                    _connector="OR",
                 ),
-                name="notifications_about_one_thing",
-            ),
+                migrations.AddConstraint(
+                    model_name="notification",
+                    constraint=models.CheckConstraint(
+                        condition=models.Q(
+                            models.Q(
+                                ("kind__in", ("assigned", "due_today", "overdue")),
+                                ("task__isnull", False),
+                                ("transfer_request__isnull", True),
+                            ),
+                            models.Q(
+                                (
+                                    "kind__in",
+                                    ("transfer_asked", "transfer_approved", "transfer_declined"),
+                                ),
+                                ("task__isnull", True),
+                                ("transfer_request__isnull", False),
+                            ),
+                            models.Q(
+                                ("kind__in", ("bin_added", "bin_restored", "bin_deleted")),
+                                ("student__isnull", False),
+                                ("task__isnull", True),
+                                ("transfer_request__isnull", True),
+                            ),
+                            _connector="OR",
+                        ),
+                        name="notifications_about_one_thing",
+                    ),
+                ),
+            ],
+            database_operations=[],
         ),
     ]
