@@ -1,9 +1,9 @@
-"""In-app notifications: Tasks, Transfer Requests, the Bin and Work From Home dates.
+"""In-app notifications: Tasks, Transfer Requests and the Bin.
 
-Spec 80 and 44b, issues 79 and 87.
+Spec 80 and 44b, issue 79.
 
 A Task given to someone or falling due; a Transfer Request asked for or answered; something put in
-the Bin, restored or deleted; Work From Home dates asked for, answered or set.
+the Bin, restored or deleted.
 """
 
 from __future__ import annotations
@@ -11,7 +11,6 @@ from __future__ import annotations
 from django.db import models
 from django.db.models import Q
 
-from clock_in.models import WorkFromHome
 from config.public_ids import public_id_field
 from staff.models import STAFF_NAME_MAX_LENGTH, Staff
 from students.models import Student
@@ -31,10 +30,6 @@ class NotificationKind(models.TextChoices):
     BIN_ADDED = "bin_added"  # (Admins) Someone put a Document or a file in the Bin.
     BIN_RESTORED = "bin_restored"  # An Admin restored what they put in the Bin.
     BIN_DELETED = "bin_deleted"  # An Admin deleted for good what they put in the Bin.
-    WORK_FROM_HOME_ASKED = "work_from_home_asked"  # (Admins) Someone asked for dates.
-    WORK_FROM_HOME_APPROVED = "work_from_home_approved"  # An Admin approved their dates.
-    WORK_FROM_HOME_DECLINED = "work_from_home_declined"  # An Admin declined their dates.
-    WORK_FROM_HOME_SET = "work_from_home_set"  # An Admin set dates for them directly.
 
 
 # The kinds about a Task, and those about a Transfer Request.
@@ -49,19 +44,13 @@ BIN_KINDS = (
     NotificationKind.BIN_RESTORED,
     NotificationKind.BIN_DELETED,
 )
-WORK_FROM_HOME_KINDS = (
-    NotificationKind.WORK_FROM_HOME_ASKED,
-    NotificationKind.WORK_FROM_HOME_APPROVED,
-    NotificationKind.WORK_FROM_HOME_DECLINED,
-    NotificationKind.WORK_FROM_HOME_SET,
-)
 # The longest Bin item name kept: a file name and its type, e.g. "page-2.pdf of Passport".
 BIN_ITEM_MAX_LENGTH = 300
 BIN_REASON_MAX_LENGTH = 200
 
 
 class Notification(models.Model):
-    """One notification for one Staff member: a Task, a Transfer Request, the Bin or Work From Home.
+    """One notification for one Staff member: a Task, a Transfer Request or the Bin.
 
     The words are built from the Task or request when shown, so nothing a person typed is stored
     twice. Each Task gives at most one notification of each kind. A Bin item may be deleted for
@@ -86,13 +75,6 @@ class Notification(models.Model):
     )
     student = models.ForeignKey(
         Student, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
-    )
-    work_from_home = models.ForeignKey(
-        WorkFromHome,
-        on_delete=models.PROTECT,
-        null=True,
-        blank=True,
-        related_name="notifications",
     )
     bin_item = models.CharField(max_length=BIN_ITEM_MAX_LENGTH, blank=True, default="")
     bin_reason = models.CharField(max_length=BIN_REASON_MAX_LENGTH, blank=True, default="")
@@ -126,20 +108,11 @@ class Notification(models.Model):
                         transfer_request__isnull=True,
                         student__isnull=False,
                     )
-                    | Q(
-                        kind__in=WORK_FROM_HOME_KINDS,
-                        task__isnull=True,
-                        transfer_request__isnull=True,
-                        student__isnull=True,
-                        work_from_home__isnull=False,
-                    )
                 ),
                 name="notifications_about_one_thing",
             ),
         )
 
     def __str__(self) -> str:
-        about = (
-            self.task_id or self.transfer_request_id or self.student_id or self.work_from_home_id
-        )
+        about = self.task_id or self.transfer_request_id or self.student_id
         return f"{self.kind}: {about}"

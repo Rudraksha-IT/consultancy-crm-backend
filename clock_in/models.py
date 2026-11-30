@@ -1,7 +1,7 @@
-"""Work Sessions, the Working Day, Work From Home dates and the records of changes.
+"""Work Sessions, the Working Day, holidays and the records of changes.
 
-Spec 103-110 and 131-133, issues 56 and 87. Times come from the server clock only. No address,
-device or location is ever stored here (ADR 0004, spec 110). Work Session Changes and Working Day
+Spec 103-110, issue 56. Times come from the server clock only. No address, device or location is
+ever stored here (ADR 0028, spec 110). Work Session Changes and Working Day
 Changes are only ever added.
 """
 
@@ -39,9 +39,6 @@ class WorkSession(models.Model):
     # How an Admin corrected it (spec 108): added as missed time, or its clock-out was set.
     added_by_correction = models.BooleanField(default=False)
     clock_out_by_correction = models.BooleanField(default=False)
-    # Clocked in on the person's Approved Work From Home dates: the day shows "Home" (issue 87).
-    # Taken from the dates, never from the address.
-    work_from_home = models.BooleanField(default=False)
 
     class Meta:
         ordering = ("clocked_in_at", "pk")
@@ -198,70 +195,3 @@ class Holiday(models.Model):
 
     def __str__(self) -> str:
         return f"{self.day} {self.name}"
-
-
-WORK_FROM_HOME_REASON_MAX_LENGTH = 200
-
-
-class WorkFromHomeStatus(models.TextChoices):
-    """Where a set of Work From Home dates is. Only Approved dates give permission."""
-
-    WAITING = "waiting", "Waiting"
-    APPROVED = "approved", "Approved"
-    DECLINED = "declined", "Declined"
-    CANCELLED = "cancelled", "Cancelled"
-    ENDED = "ended", "Ended"
-
-
-class WorkFromHome(models.Model):
-    """Dates on which one Staff member may clock in from any network (spec 131-133, issue 87).
-
-    Asked for by the Staff member (Waiting until an Admin answers) or set directly by an Admin
-    (Approved at once). An empty end lasts until an Admin ends it.
-    """
-
-    # Its id outside the server (ADR 0027); the number never leaves it.
-    public_id = public_id_field()
-
-    staff = models.ForeignKey(Staff, on_delete=models.PROTECT, related_name="+")
-    starts_on = models.DateField()
-    ends_on = models.DateField(null=True)
-    reason = models.CharField(max_length=WORK_FROM_HOME_REASON_MAX_LENGTH)
-    status = models.CharField(max_length=10, choices=WorkFromHomeStatus.choices)
-    asked_at = models.DateTimeField(default=timezone.now)
-    # Who asked or set them; a Platform Admin is never linked as Staff (issue 27).
-    asked_by_staff = models.ForeignKey(Staff, on_delete=models.PROTECT, null=True, related_name="+")
-    asked_by_name = models.CharField(max_length=STAFF_NAME_MAX_LENGTH)
-    asked_by_platform_admin = models.BooleanField(default=False)
-    # Who approved or declined them, and when.
-    answered_at = models.DateTimeField(null=True)
-    answered_by_staff = models.ForeignKey(
-        Staff, on_delete=models.PROTECT, null=True, related_name="+"
-    )
-    answered_by_name = models.CharField(max_length=STAFF_NAME_MAX_LENGTH, blank=True, default="")
-    answered_by_platform_admin = models.BooleanField(default=False)
-
-    class Meta:
-        ordering = ("-starts_on", "-pk")
-        indexes = (models.Index(fields=("staff", "status")),)
-        constraints = (
-            models.CheckConstraint(
-                condition=Q(ends_on__isnull=True) | Q(ends_on__gte=F("starts_on")),
-                name="clock_in_work_from_home_end_not_before_start",
-            ),
-            models.CheckConstraint(
-                condition=Q(status__in=WorkFromHomeStatus.values),
-                name="clock_in_work_from_home_known_status",
-            ),
-            models.CheckConstraint(
-                condition=~Q(reason=""), name="clock_in_work_from_home_has_reason"
-            ),
-        )
-
-    def __str__(self) -> str:
-        return f"Work From Home {self.pk}"
-
-    @property
-    def set_directly(self) -> bool:
-        """Whether an Admin set them, rather than the person asking."""
-        return self.asked_by_staff_id != self.staff_id

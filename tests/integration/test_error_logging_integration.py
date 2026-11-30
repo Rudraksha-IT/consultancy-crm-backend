@@ -25,7 +25,6 @@ from config.commands import LoggedCommand
 from config.correlation import get_correlation_id
 from modules.services import switch_modules
 from modules.types import Module
-from office_networks.models import OfficeNetwork
 from staff.models import Role, StaffStatus
 from tests.conftest import (
     TEST_INTERNAL_API_TOKEN,
@@ -321,22 +320,19 @@ class TestLevels:
         assert "DEBUG" in {entry["level"] for entry in logs.entries()}
 
 
-class TestClockInOutsideTheOffice:
-    def test_a_warning_without_the_address(
+class TestClockInFromAnyNetwork:
+    def test_no_warning_and_no_address(
         self, make_consultancy: ConsultancyFactory, json_logs: JsonLogs
     ) -> None:
+        """ADR 0028: clocking works from any network; an address sent is never logged."""
         acme = make_consultancy("Acme Education", "acme")
         switch_modules(acme.consultancy, {Module.CLOCK_IN})
-        with tenant_context(acme.consultancy):
-            OfficeNetwork.objects.create(label="Main office wifi", network="110.44.115.0/24")
         acme.log_in_as(Role.COUNSELLOR)
 
         response = acme.client.post(CLOCK_IN_URL, {}, format="json", HTTP_X_CLIENT_IP=CLIENT_IP)
 
-        assert response.status_code == status.HTTP_403_FORBIDDEN
-
-        warnings = [e for e in json_logs.entries() if e["level"] == "WARNING"]
-        assert [e["message"] for e in warnings] == ["clock-in refused: not on an office network"]
+        assert response.status_code == status.HTTP_201_CREATED
+        assert [e for e in json_logs.entries() if e["level"] == "WARNING"] == []
         assert CLIENT_IP not in json_logs.text()
 
 

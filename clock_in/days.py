@@ -59,8 +59,6 @@ class SessionTimes:
     # How it was corrected, for the screens: added as missed time, or its clock-out was set.
     added_by_correction: bool = False
     clock_out_by_correction: bool = False
-    # Clocked in on Approved Work From Home dates (issue 87).
-    work_from_home: bool = False
 
 
 @dataclass(frozen=True)

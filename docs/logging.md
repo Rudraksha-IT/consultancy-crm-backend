@@ -54,7 +54,6 @@ command gets a fresh one per run.
   - a token for another Consultancy, a missing `tenant_schema`, a bad internal token, a refused
     origin (Next.js)
   - too many Codes sent, or a Code out of tries
-  - a clock-in from outside an Office Network
   - a file not removed
   - a request slower than `LOG_SLOW_REQUEST_MS` (default 1000)
   - a failure we recover from, with its traceback: `logger.warning("central login email not sent", exc_info=True)`

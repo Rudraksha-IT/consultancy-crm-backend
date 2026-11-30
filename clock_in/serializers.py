@@ -7,7 +7,7 @@ take a time of day ("17:30") on the day being corrected, in the Consultancy's ti
 from __future__ import annotations
 
 import re
-from datetime import date, time, timedelta
+from datetime import date, time
 from typing import Any
 from uuid import UUID
 
@@ -17,10 +17,8 @@ from rest_framework import serializers
 from clock_in.models import (
     CORRECTION_REASON_MAX_LENGTH,
     HOLIDAY_NAME_MAX_LENGTH,
-    WORK_FROM_HOME_REASON_MAX_LENGTH,
     WeeklyOff,
 )
-from clock_in.work_from_home import NewDates
 from config.serializers import (
     NOT_A_RECORD_ID_MESSAGE,
     RecordIdField,
@@ -36,10 +34,6 @@ TIME_MESSAGE = "Enter a time such as 17:30."
 REASON_MESSAGE = "Say why you're correcting it."
 STAFF_MESSAGE = "Choose an employee from the list."
 WORKING_DAY_MESSAGE = "Enter between 4 and 12 hours, in half hours."
-WORK_FROM_HOME_REASON_MESSAGE = "Say why."
-START_BEFORE_TODAY_MESSAGE = "The start can't be before today."
-START_TOO_LATE_MESSAGE = "Choose a start within a year."
-END_BEFORE_START_MESSAGE = "The end date must be on or after the start date."
 HOLIDAY_NAME_MESSAGE = "Give the holiday a name."
 # A holiday is added and removed as a group of days: at most a month of them (ticket 17).
 HOLIDAY_GROUP_MAX = 31
@@ -50,8 +44,6 @@ HOLIDAY_IDS_ONCE_MESSAGE = "Choose each holiday once."
 ONE_LINE_MESSAGE = "Use letters, numbers and punctuation only."
 # A holiday's name is one line: no control characters at all, line breaks included.
 _ANY_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
-# Work From Home dates may start at most this far ahead.
-WORK_FROM_HOME_AHEAD = timedelta(days=366)
 
 FIRST_YEAR, LAST_YEAR = 2000, 2100
 WORKING_DAY_MIN, WORKING_DAY_MAX, WORKING_DAY_STEP = 4 * 60, 12 * 60, 30
@@ -117,22 +109,6 @@ class TimeOfDayField(StrictCharField):
         if found is None:
             self.fail("invalid")
         return time(int(found[1]), int(found[2]))
-
-
-class OptionalDayField(DayField):
-    """A calendar day as YYYY-MM-DD, or nothing (null, empty or left out)."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.required = False
-        self.allow_null = True
-
-    def run_validation(self, data: object = serializers.empty) -> date | None:
-        """Take empty text as no day."""
-        if data == "" or data is None:
-            return None
-        day: date | None = super().run_validation(data)
-        return day
 
 
 class ReasonField(StrictCharField):
@@ -291,36 +267,6 @@ class MissedTimeSerializer(StrictSerializer[None]):
         """The checked reason."""
         reason: str = self.validated_data["reason"]
         return reason
-
-
-class WorkFromHomeSerializer(StrictSerializer[None]):
-    """Work From Home dates asked for or set: from today, within a year, and why."""
-
-    starts_on = DayField()
-    ends_on = OptionalDayField()
-    reason = ReasonField(
-        max_length=WORK_FROM_HOME_REASON_MAX_LENGTH, message=WORK_FROM_HOME_REASON_MESSAGE
-    )
-
-    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
-        """Start from today, within a year; end on or after the start."""
-        today = timezone.localdate()
-        starts_on: date = attrs["starts_on"]
-        ends_on: date | None = attrs.get("ends_on")
-        if starts_on < today:
-            raise serializers.ValidationError({"starts_on": [START_BEFORE_TODAY_MESSAGE]})
-        if starts_on > today + WORK_FROM_HOME_AHEAD:
-            raise serializers.ValidationError({"starts_on": [START_TOO_LATE_MESSAGE]})
-        if ends_on is not None and ends_on < starts_on:
-            raise serializers.ValidationError({"ends_on": [END_BEFORE_START_MESSAGE]})
-        return attrs
-
-    def new_dates(self) -> NewDates:
-        """The checked dates."""
-        data = self.validated_data
-        return NewDates(
-            starts_on=data["starts_on"], ends_on=data.get("ends_on"), reason=data["reason"]
-        )
 
 
 def _year_month(month: tuple[int, int] | None) -> tuple[int, int]:

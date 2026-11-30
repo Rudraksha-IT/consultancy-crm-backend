@@ -104,8 +104,6 @@ from fee_types.models import FeeType
 from fees.services import add_fee
 from fees.types import NewFee
 from history.models import HistoryEntry
-from office_networks.networks import parse_office_network
-from office_networks.services import add_office_network, office_network_limits
 from payments.models import Payment, PaymentMethod as PM
 from payments.services import record_payment, record_payments
 from payments.types import NewPayment, NewPayments, PaymentLine
@@ -491,11 +489,7 @@ with tenant_context(office):
     # One Transfer Request waiting for Sita's answer.
     ask_transfer(students["Nabin Pandey"], bikash, "I'm handling the other nursing applicants this intake.")
 
-    # Clock-in: DEMO_OFFICE_NETWORK (the same public address as the frontend's DEV_CLIENT_IP) as
-    # the Office Network, so clocking in works locally, and two weeks of days.
-    office_address = os.environ.get("DEMO_OFFICE_NETWORK", "").strip()
-    if office_address:
-        add_office_network("Office Wi-Fi", parse_office_network(office_address, office_network_limits()))
+    # Clock-in: two weeks of days.
     for person in (admin, sita, bikash, anita, prakash):
         for back in range(14, 0, -1):
             day = ago(back)
